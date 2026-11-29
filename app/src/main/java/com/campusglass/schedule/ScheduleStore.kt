@@ -263,6 +263,15 @@ object ScheduleStore {
         return list
     }
 
+    /**
+     * v5.9.4：给 Compose 用的可观察版本号。
+     *
+     * 教务同步（学业页 → 同步）会把课表一起写进来，而课表页的 `remember { loadCourses() }`
+     * 不会因为 SharedPreferences 变了就失效 —— 同步完切回课表段还是旧数据。
+     * 所有写入口（saveCourses / importFromEdu / restoreBackup）都 ++ 它，界面用 remember(rev) 重读。
+     */
+    val rev = androidx.compose.runtime.mutableIntStateOf(0)
+
     /** 写回课表；数据损坏保护期间拒绝写入（S11）。返回是否写入成功 */
     fun saveCourses(c: Context, courses: List<Course>): Boolean {
         if (dataCorrupt) return false
@@ -279,8 +288,48 @@ object ScheduleStore {
         prefs(c).edit().putString("courses", arr.toString())
             .putInt("coursesVer", (coursesVer + 1).coerceAtLeast(0))    // V4-15
             .apply()
+        rev.intValue++
         runCatching { com.campusglass.widget.TodayWidgetProvider.pushUpdate(c) }
         return true
+    }
+
+    /**
+     * 教务同步直接写课表（v5.9.4）：整表替换 + 替换前自动备份 + 全字段去重。
+     *
+     * 原来这套逻辑长在课表页的「从教务系统导入课表」按钮里，入口一删就得搬到数据层，
+     * 这样同步页和任何未来的调用方拿到的是同一套规则（备份格式与「从备份恢复」一致）。
+     *
+     * @return 写入的时段数；数据损坏保护生效或写失败返回 -1
+     */
+    fun importFromEdu(c: Context, imported: List<Course>): Int {
+        val distinct = dedupeCourses(imported)
+        if (distinct.isEmpty()) return -1
+        // 备份当前课表（结构与课表页「从备份恢复」解析的 JSON 完全一致）
+        val current = loadCourses(c)
+        if (current.isNotEmpty()) {
+            val a = JSONArray()
+            current.forEach { co ->
+                a.put(
+                    JSONObject()
+                        .put("name", co.name).put("teacher", co.teacher).put("location", co.location)
+                        .put("weekday", co.weekday).put("start", co.startPeriod).put("end", co.endPeriod)
+                        .put("weeks", compactWeeks(co.weeks))
+                )
+            }
+            prefs(c).edit().putString("courses_backup", a.toString()).apply()
+        }
+        if (!saveCourses(c, distinct)) return -1
+        return distinct.size
+    }
+
+    /**
+     * 课表去重（v5.9.4）：同一门课出现在多个时段是正常的，指「课程名 + 星期 + 起止节 + 周次」
+     * 完全相同的重复行才要合并。教务课表里同一格偶发重复渲染，不去重会多出幽灵格子。
+     */
+    fun dedupeCourses(courses: List<Course>): List<Course> {
+        fun key(co: Course) = co.name + "|" + co.weekday + "|" + co.startPeriod + "|" +
+            co.endPeriod + "|" + compactWeeks(co.weeks)
+        return courses.distinctBy { key(it) }
     }
 
     // ---- V4-1：备份可恢复（不再只写不读） ----
@@ -292,7 +341,8 @@ object ScheduleStore {
             ?: p.getString("courses_corrupt_backup", null)
             ?: return null
         val n = runCatching { JSONArray(raw).length() }.getOrDefault(0)
-        val source = if (p.contains("courses_backup")) "替换导入备份" else "数据损坏备份"
+        // v5.9.4：分享码导入已撤，「courses_backup」现在只在教务同步替换课表前写入
+        val source = if (p.contains("courses_backup")) "同步前备份" else "数据损坏备份"
         return source to n
     }
 
@@ -310,6 +360,7 @@ object ScheduleStore {
         p.edit().putString("courses", raw)
             .putInt("coursesVer", (coursesVer + 1).coerceAtLeast(0))
             .apply()
+        rev.intValue++
         val n = loadCourses(c).size
         runCatching { com.campusglass.widget.TodayWidgetProvider.pushUpdate(c) }
         return n
@@ -401,6 +452,10 @@ object ScheduleStore {
 /**
  * 课表分享码：FAFUSCH1: + Base64(deflate(JSON))。
  * 输入侧安全（SH1-SH8）：长度上限、解压上限、字段语义校验、跳过计数、空课表合法。
+ *
+ * v5.9.4：课表页的「分享 / 导入」入口已经删掉（用户要求：教务直接连课表一起同步，
+ * 不必再手动倒分享码）。编解码本身留着 —— 它同时被内置的备份/恢复链路当作
+ * 「课表文本格式」使用，删除会牵连到备份兼容性。
  */
 object ScheduleShare {
 

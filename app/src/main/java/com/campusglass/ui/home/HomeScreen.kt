@@ -3,6 +3,7 @@ package com.campusglass.ui.home
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import com.campusglass.ui.motion.pressable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,12 +19,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Assignment
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -49,12 +56,20 @@ import androidx.compose.ui.window.Dialog
 import com.campusglass.ui.glass.AcrylicCard
 import kotlinx.coroutines.launch
 
-/** 农大常用网站（已核实可访问） */
+/**
+ * 农大常用网站（已核实可访问）。
+ *
+ * 这里用矢量图标而不是 emoji：MuMu 等模拟器上的 emoji 字体是精简版，
+ * 实测 🎓(U+1F393) 会渲染成一个「Y」—— 缺字形没法靠代码兜底，
+ * 而 Material 图标随 APK 一起打包，一定画得出来。
+ */
+private data class SchoolSite(val icon: ImageVector, val name: String, val url: String)
+
 private val schoolSites = listOf(
-    "🏫 金山学院官网" to "http://jsxy.fafu.edu.cn/",
-    "📝 金山学院教务系统（正方）" to "http://jsxyjwgl.fafu.edu.cn/",
-    "🎓 福建农林大学官网" to "https://www.fafu.edu.cn/",
-    "📚 福农大教务管理系统" to "http://jwgl.fafu.edu.cn/",
+    SchoolSite(Icons.Filled.AccountBalance, "金山学院官网", "http://jsxy.fafu.edu.cn/"),
+    SchoolSite(Icons.AutoMirrored.Filled.Assignment, "金山学院教务系统（正方）", "http://jsxyjwgl.fafu.edu.cn/"),
+    SchoolSite(Icons.Filled.School, "福建农林大学官网", "https://www.fafu.edu.cn/"),
+    SchoolSite(Icons.AutoMirrored.Filled.MenuBook, "福农大教务管理系统", "http://jwgl.fafu.edu.cn/"),
 )
 
 /**
@@ -220,6 +235,140 @@ fun HomeScreen(onGoto: (String) -> Unit) {
                             },
                             modifier = Modifier.align(Alignment.CenterHorizontally),
                         ) { Text("⟳ 换一句", style = MaterialTheme.typography.labelSmall) }
+                    }
+                }
+
+                // ===== 学业速览（v5.9）：按时间自己判断「下一节课」和「最近考试」 =====
+                // 订阅版本号：同步发生在学业页，首页卡片一直挂在组合里，光 remember 不会重读
+                val eduVer = com.campusglass.edu.EduStore.version.intValue
+                val eduSnap = remember(eduVer) { com.campusglass.edu.EduStore.load(context) }
+                // 30 秒走一次表：「还有 35 分钟下课」「今天 09:55 开始」这些字是随时间变的，
+                // 不刷新就会一直停在打开首页那一刻，跨节次也不会自己切到下一节。
+                // 代价只有每 30 秒读一次课表（SharedPreferences 已常驻内存，可忽略）。
+                var clockTick by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        kotlinx.coroutines.delay(30_000L)
+                        clockTick++
+                    }
+                }
+                val now = remember(clockTick) { java.time.LocalDateTime.now() }
+                val scheduleCourses = remember(clockTick) {
+                    com.campusglass.schedule.ScheduleStore.loadCourses(context)
+                }
+                val nextClass = remember(clockTick, eduVer) {
+                    if (scheduleCourses.isEmpty()) null
+                    else com.campusglass.schedule.NextUp.next(
+                        courses = scheduleCourses,
+                        now = now,
+                        periodTimes = com.campusglass.schedule.PeriodTable.all(context),
+                        weekOf = { d -> com.campusglass.schedule.ScheduleStore.weekOf(context, d) },
+                    )
+                }
+                AcrylicCard(
+                    Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 380.dp)
+                        .pressable(pressedScale = 0.97f) { onGoto("edu") },
+                ) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Assignment,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("学业", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                            if (eduSnap != null) {
+                                Text(
+                                    com.campusglass.edu.EduFormat.ago(eduSnap.syncedAt),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                                )
+                            }
+                        }
+                        if (eduSnap == null || eduSnap.isEmpty) {
+                            Text(
+                                "登录一次教务，把考试安排、成绩、实践课读到本机。之后点同步只需要输验证码。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                            )
+                        }
+                        // 下一节课：只靠课表就能算，教务没同步过也照常显示
+                        if (nextClass != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                MiniTag("下一节课")
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    nextClass.course.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            Text(
+                                com.campusglass.schedule.NextUp.summary(nextClass, now),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+                            )
+                            val where = listOf(nextClass.course.location, nextClass.course.teacher)
+                                .filter { it.isNotBlank() }
+                            if (where.isNotEmpty()) {
+                                Text(
+                                    where.joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                )
+                            }
+                        }
+                        // 最近考试：来自教务快照
+                        val nextExam = eduSnap?.upcomingExams()?.firstOrNull()
+                        if (nextExam != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                MiniTag("最近考试")
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    nextExam.course,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    com.campusglass.edu.EduFormat.daysLeft(nextExam.sortKey),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Text(
+                                com.campusglass.edu.EduFormat.examWhen(nextExam) +
+                                    if (nextExam.place.isBlank()) "" else " · " + nextExam.place,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                            )
+                        }
+                        if (eduSnap != null && eduSnap.grades.isNotEmpty()) {
+                            val gpaText = com.campusglass.edu.EduFormat.gpa(eduSnap.weightedGpa)
+                            Text(
+                                "成绩 " + eduSnap.grades.size + " 门" +
+                                    (if (gpaText.isBlank()) "" else " · 加权绩点 " + gpaText) +
+                                    (if (eduSnap.totalCredits > 0.0) " · 已修 " +
+                                        com.campusglass.edu.EduFormat.credit(eduSnap.totalCredits) + " 学分" else ""),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                            )
+                        }
+                        Text(
+                            "点开查看全部 ›",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                        )
                     }
                 }
 
@@ -406,19 +555,30 @@ fun HomeScreen(onGoto: (String) -> Unit) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text("🏫 常用官网", style = MaterialTheme.typography.titleMedium)
-                        schoolSites.forEach { (name, url) ->
+                        schoolSites.forEach { site ->
                             OutlinedButton(
                                 onClick = {
                                     runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(site.url)))
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(name)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            site.icon,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(site.name)
+                                    }
                                     Text(
-                                        url,
+                                        site.url,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                                     )
@@ -478,4 +638,17 @@ fun HomeScreen(onGoto: (String) -> Unit) {
             }
         }
     }
+}
+
+/** 卡片里的小标签（v5.9）：一眼分清这一行是「下一节课」还是「最近考试」 */
+@Composable
+private fun MiniTag(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), RoundedCornerShape(6.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    )
 }

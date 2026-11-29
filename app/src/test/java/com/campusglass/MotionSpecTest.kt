@@ -21,13 +21,12 @@ import org.junit.Test
  */
 class MotionSpecTest {
 
-    /** 默认构造 = 设置页「标准 / 标准 / 淡入淡出 / 不减少 / 自动隐藏」 */
+    /** 默认构造 = 设置页「标准 / 标准 / 淡入淡出 / 不减少动效」 */
     @Test
     fun defaultSpecIsStandard() {
         val m = buildMotionSpec()
         assertTrue("默认应启用按压反馈", m.pressEnabled)
         assertFalse("默认不应是减少动效", m.reduceMotion)
-        assertTrue("默认底栏自动隐藏", m.barAutoHide)
         assertEquals(1f, m.pressStrength, 0.0001f)
     }
 
@@ -88,7 +87,5 @@ class MotionSpecTest {
         assertTrue("应标记 reduceMotion", m.reduceMotion)
         assertFalse("减少动效时不应缩放按压", m.pressEnabled)
         assertEquals(0f, m.pressStrength, 0.0001f)
-        // 但底栏自动隐藏这类"用户主动选的"开关必须原样保留
-        assertTrue(buildMotionSpec(reduceMotion = true, barAutoHide = false).barAutoHide.not())
     }
 }

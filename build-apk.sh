@@ -1,5 +1,5 @@
 #!/bin/bash
-# 校园助手-FAFUer专用 一键打包脚本
+# 农小助（原名：校园助手-FAFUer专用）一键打包脚本
 # 产物：R8 混淆 + 资源收缩 + arm64 拆分的 release 包（未配 keystore.properties 时为 debug 密钥签名，可直接安装）
 #
 # 工具链定位顺序（先命中先用）：

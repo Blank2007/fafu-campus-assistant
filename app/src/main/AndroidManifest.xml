@@ -17,6 +17,9 @@
         <package android:name="com.xunmeng.pinduoduo" />
         <package android:name="com.eg.android.AlipayGphone" />
         <package android:name="com.cainiao.wireless" />
+        <!-- v5.9：取件身份码直达要能识别并定向拉起淘宝（缺了这两项，Android 11+ 的包可见性会让
+             淘宝两个入口的 isInstalled 恒为 false，setPackage 定向拉起也会失败） -->
+        <package android:name="com.taobao.taobao" />
         <package android:name="com.tencent.mm" />
         <package android:name="cn.edu.fafu.iportal" />
         <intent>
@@ -30,6 +33,14 @@
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="cainiao" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="taobao" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="tbopen" />
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />

@@ -1,6 +1,5 @@
 package com.campusglass
 
-import com.campusglass.pickup.ExpressApi
 import com.campusglass.schedule.PeriodTable
 import com.campusglass.schedule.ScheduleStore
 import org.junit.Assert.assertEquals
@@ -33,17 +32,27 @@ class ScheduleLogicTest {
     }
 
     @Test
+    fun dedupeCourses_keepsDistinctSlots_dropsExactDuplicates() {
+        // v5.9.4：教务同步整表替换课表前先去重 —— 同一门课的多个时段必须保留，
+        // 只有「课程名 + 星期 + 起止节 + 周次」全同的重复行才合并
+        val base = com.campusglass.schedule.Course(
+            name = "高等数学A1", teacher = "陈晓捷", location = "厚德B403",
+            weekday = 3, startPeriod = 3, endPeriod = 4, weeks = (1..16).toSet(),
+        )
+        val dup = base.copy(id = java.util.UUID.randomUUID().toString())
+        val otherDay = base.copy(id = java.util.UUID.randomUUID().toString(), weekday = 5)
+        val otherWeeks = base.copy(id = java.util.UUID.randomUUID().toString(), weeks = (9..16).toSet())
+        val kept = ScheduleStore.dedupeCourses(listOf(base, dup, otherDay, otherWeeks))
+        assertEquals(3, kept.size)
+        assertEquals(1, kept.count { it.weekday == 3 && it.weeks == (1..16).toSet() })
+    }
+
+    @Test
     fun validTimeEntry_rejectsOutOfRange() {
         assertTrue(PeriodTable.validTimeEntry("08:00-08:45"))
         assertFalse(PeriodTable.validTimeEntry("99:99-99:99"))   // V4-27
         assertFalse(PeriodTable.validTimeEntry("08:00"))
         assertFalse(PeriodTable.validTimeEntry("未设置-未设置"))
-    }
-
-    @Test
-    fun normalize_fullWidthAndSpaces() {
-        assertEquals("SF1234567890", ExpressApi.normalize("ＳＦ 123 456 7890"))
-        assertEquals("ZT000000000000", ExpressApi.normalize("ZT００００００００００００"))
     }
 
     // ---------------- 校历数据（HolidayData） ----------------

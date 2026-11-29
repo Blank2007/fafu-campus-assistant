@@ -41,7 +41,6 @@ object MotionPrefs {
     val press = mutableStateOf(Press.NORMAL)
     val tabStyle = mutableStateOf(TabStyle.FADE)
     val reduceMotion = mutableStateOf(false)
-    val barAutoHide = mutableStateOf(true)
 
     private fun prefs(c: Context) = c.getSharedPreferences("ui_prefs", Context.MODE_PRIVATE)
 
@@ -51,7 +50,6 @@ object MotionPrefs {
         press.value = Press.entries.getOrElse(p.getInt("motionPress", 1)) { Press.NORMAL }
         tabStyle.value = TabStyle.entries.getOrElse(p.getInt("motionTab", 0)) { TabStyle.FADE }
         reduceMotion.value = p.getBoolean("motionReduce", false)
-        barAutoHide.value = p.getBoolean("motionBarHide", true)
     }
 
     fun setSpeed(c: Context, v: Speed) {
@@ -74,22 +72,16 @@ object MotionPrefs {
         prefs(c).edit().putBoolean("motionReduce", v).apply()
     }
 
-    fun setBarAutoHide(c: Context, v: Boolean) {
-        barAutoHide.value = v
-        prefs(c).edit().putBoolean("motionBarHide", v).apply()
-    }
-
     /** 是否全是默认值（设置页「恢复默认」按钮的置灰判断用） */
     fun isDefault(): Boolean =
         speed.value == Speed.NORMAL && press.value == Press.NORMAL &&
-            tabStyle.value == TabStyle.FADE && !reduceMotion.value && barAutoHide.value
+            tabStyle.value == TabStyle.FADE && !reduceMotion.value
 
     fun reset(c: Context) {
         speed.value = Speed.NORMAL
         press.value = Press.NORMAL
         tabStyle.value = TabStyle.FADE
         reduceMotion.value = false
-        barAutoHide.value = true
         prefs(c).edit()
             .putInt("motionSpeed", Speed.NORMAL.ordinal)
             .putInt("motionPress", Press.NORMAL.ordinal)

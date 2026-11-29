@@ -5,7 +5,6 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -74,8 +73,6 @@ data class MotionSpec(
     val pressStrength: Float,
     /** 减少动效：装饰性动画（课表 Crossfade、FAB 缩放、色点放大）应由调用方跳过 */
     val reduceMotion: Boolean,
-    /** 底栏是否随内容下滑自动隐藏 */
-    val barAutoHide: Boolean,
 )
 
 /** 各档速度下统一的时长换算：慢 = 更长，快 = 更短，并夹在 40..1200 ms 之间 */
@@ -92,20 +89,21 @@ private fun stiffness(base: Float, speed: Float): Float =
  * @param pressStrength 按压强度（0 关闭 / 1 标准 / 1.8 明显）
  * @param tabFade Tab 切换是否做淡入淡出（false = 瞬切）
  * @param reduceMotion 减少动效（无障碍）
- * @param barAutoHide 底栏是否随下滑隐藏
+ *
+ * v5.9.4：删掉 barAutoHide。底栏是液态玻璃悬浮条，收起等于藏掉整块导航；
+ * 实测用户一旦收起就找不到入口，索性让它常驻。
  */
 fun buildMotionSpec(
     speed: Float = 1f,
     pressStrength: Float = 1f,
     tabFade: Boolean = true,
     reduceMotion: Boolean = false,
-    barAutoHide: Boolean = true,
 ): MotionSpec {
     val s = speed.coerceIn(0.3f, 3f)
 
     // 减少动效：所有过渡退化成 100ms 内的淡入淡出，不位移、不缩放、不回弹
     if (reduceMotion) {
-        val fast = tween<Float>(durationMillis = 90, easing = FastOutSlowInEasing)
+        val fast = tween<Float>(durationMillis = 110, easing = FastOutSlowInEasing)
         return MotionSpec(
             fluid = spring(dampingRatio = 1f, stiffness = 1200f),
             press = spring(dampingRatio = 1f, stiffness = 1200f),
@@ -121,68 +119,71 @@ fun buildMotionSpec(
             pressEnabled = false,
             pressStrength = 0f,
             reduceMotion = true,
-            barAutoHide = barAutoHide,
         )
     }
 
     return MotionSpec(
-        fluid = spring(dampingRatio = 0.85f, stiffness = stiffness(380f, s)),
-        press = spring(dampingRatio = 0.55f, stiffness = stiffness(700f, s)),
-        navigate = spring(dampingRatio = 0.9f, stiffness = stiffness(260f, s)),
-        fadeThrough = tween<Float>(durationMillis = dur(260, s), easing = FastOutSlowInEasing),
-        quick = tween<Float>(durationMillis = dur(140, s), easing = FastOutSlowInEasing),
+        fluid = spring(dampingRatio = 0.85f, stiffness = stiffness(300f, s)),
+        press = spring(dampingRatio = 0.55f, stiffness = stiffness(560f, s)),
+        navigate = spring(dampingRatio = 0.9f, stiffness = stiffness(210f, s)),
+        fadeThrough = tween<Float>(durationMillis = dur(330, s), easing = FastOutSlowInEasing),
+        quick = tween<Float>(durationMillis = dur(175, s), easing = FastOutSlowInEasing),
 
-        // Tab 切换：旧页先退，新页淡入 + 轻微放大 + 1/90 高度上浮（不做横向滑动）
+        // v5.9.5 Tab 切换：只做一次 130ms 的淡入，旧页 60ms 走掉。
+        // 原来是 40ms 延迟 + 220ms 淡入 + 从 0.97 放大 + 上浮 1/90 高度：三个动画叠在一起，
+        // 新页面在 delay 里根本不出现，看上去就是「等动画播完才出内容」，点了没反应。
+        // 底栏 Tab 的语义是「换内容」不是「演出」，越快落地越好。
         tabEnter = if (!tabFade) {
             EnterTransition.None
         } else {
-            fadeIn(tween(dur(220, s), delayMillis = dur(40, s), easing = FastOutSlowInEasing)) +
-                scaleIn(
-                    tween(dur(260, s), delayMillis = dur(40, s), easing = FastOutSlowInEasing),
-                    initialScale = 0.97f,
-                ) +
-                slideInVertically(
-                    tween(dur(280, s), delayMillis = dur(40, s), easing = FastOutSlowInEasing),
-                ) { height -> height / 90 }
+            fadeIn(tween(dur(130, s), easing = FastOutSlowInEasing))
         },
         tabExit = if (!tabFade) {
             ExitTransition.None
         } else {
-            fadeOut(tween(dur(110, s), easing = FastOutSlowInEasing))
+            fadeOut(tween(dur(60, s), easing = FastOutSlowInEasing))
         },
 
         // 底栏 / 横幅：弹簧，从屏幕边缘带阻尼进出
         barEnter = slideInVertically(
             spring(
                 dampingRatio = 0.86f,
-                stiffness = stiffness(420f, s),
+                stiffness = stiffness(330f, s),
                 visibilityThreshold = IntOffset.VisibilityThreshold,
             ),
-        ) { height -> height } + fadeIn(tween(dur(120, s))),
+        ) { height -> height } + fadeIn(tween(dur(160, s))),
         barExit = slideOutVertically(
             spring(
                 dampingRatio = 1f,
-                stiffness = stiffness(560f, s),
+                stiffness = stiffness(450f, s),
                 visibilityThreshold = IntOffset.VisibilityThreshold,
             ),
-        ) { height -> height } + fadeOut(tween(dur(100, s))),
+        ) { height -> height } + fadeOut(tween(dur(140, s))),
 
         // 展开 / 收起（致谢、支持清单、轨迹…）
         revealEnter = expandVertically(
-            animationSpec = spring(dampingRatio = 0.92f, stiffness = stiffness(420f, s)),
+            animationSpec = spring(dampingRatio = 0.92f, stiffness = stiffness(330f, s)),
             expandFrom = Alignment.Top,
-        ) + fadeIn(tween(dur(160, s), easing = FastOutSlowInEasing)),
+        ) + fadeIn(tween(dur(210, s), easing = FastOutSlowInEasing)),
         revealExit = shrinkVertically(
-            animationSpec = spring(dampingRatio = 1f, stiffness = stiffness(520f, s)),
+            animationSpec = spring(dampingRatio = 1f, stiffness = stiffness(430f, s)),
             shrinkTowards = Alignment.Top,
-        ) + fadeOut(tween(dur(110, s), easing = FastOutSlowInEasing)),
+        ) + fadeOut(tween(dur(150, s), easing = FastOutSlowInEasing)),
 
         pressEnabled = pressStrength > 0.01f,
         pressStrength = pressStrength.coerceIn(0f, 2f),
         reduceMotion = false,
-        barAutoHide = barAutoHide,
     )
 }
+
+/**
+ * 当前 Tab 页面是否在前台（v5.9.5）。
+ *
+ * 底栏内容改成常驻后，藏在后台的页面仍在 composition 里，里面注册的 BackHandler
+ * 会继续抢真实返回键 —— 比如学业页开着同步页后切到首页，按返回会去关那个看不见的同步页。
+ * 页面内任何返回处理都该加 `enabled = LocalTabActive.current`。
+ */
+val LocalTabActive = androidx.compose.runtime.compositionLocalOf { true }
 
 /** 默认令牌（无 Provider 时的兜底，等价于「标准」档） */
 val DefaultMotionSpec: MotionSpec = buildMotionSpec()
@@ -201,9 +202,8 @@ fun rememberMotionSpec(): MotionSpec {
     val press = MotionPrefs.press.value.strength
     val tabFade = MotionPrefs.tabStyle.value == MotionPrefs.TabStyle.FADE
     val reduce = MotionPrefs.reduceMotion.value
-    val barAutoHide = MotionPrefs.barAutoHide.value
-    return remember(speed, press, tabFade, reduce, barAutoHide) {
-        buildMotionSpec(speed, press, tabFade, reduce, barAutoHide)
+    return remember(speed, press, tabFade, reduce) {
+        buildMotionSpec(speed, press, tabFade, reduce)
     }
 }
 

@@ -65,7 +65,6 @@ import androidx.compose.ui.unit.dp
 import com.campusglass.ui.motion.motionSpec
 import androidx.compose.ui.unit.sp
 import com.campusglass.ui.theme.ThemePrefs
-import com.campusglass.ui.widgets.ScreenHeader
 import java.time.LocalDate
 
 // ======================= 常量 =======================
@@ -99,141 +98,26 @@ private data class Slot(val weekday: Int, val start: Int, val end: Int)
 
 // ======================= 主界面 =======================
 
-/** 课表 v4：跨节占格 · 冲突分栏 · 可编辑 · 分享导入（审查 S1-S24 全量修复） */
+/** 课表 v4：跨节占格 · 冲突分栏 · 可编辑（审查 S1-S24 全量修复）。
+ * v5.9.4：分享码与教务导入入口撤掉 —— 教务同步会连课表一起写进来；只剩「从备份恢复」这条回滚路。 */
 @Composable
 fun ScheduleScreen() {
     val context = LocalContext.current
-    var courses by remember { mutableStateOf(ScheduleStore.loadCourses(context)) }
+    // v5.9.4：教务同步在学业页把课表整表写掉，靠 ScheduleStore.rev 通知本页重读
+    //（remember 不会因为 SharedPreferences 变了就失效，同步完切回来还是旧数据）
+    val storeRev = ScheduleStore.rev.intValue
+    var courses by remember(storeRev) { mutableStateOf(ScheduleStore.loadCourses(context)) }
     var week by rememberSaveable { mutableIntStateOf(ScheduleStore.currentWeek(context)) }   // S17
     var showAdd by rememberSaveable { mutableStateOf(false) }
     var detailId by rememberSaveable { mutableStateOf("") }        // S17：存 id 不存对象
     var editId by rememberSaveable { mutableStateOf("") }
     var pendingDeleteAllId by rememberSaveable { mutableStateOf("") }
-    var showImport by rememberSaveable { mutableStateOf(false) }
-    var importText by rememberSaveable { mutableStateOf("") }      // S17
-    var importError by rememberSaveable { mutableStateOf("") }
-    var importTermOverride by rememberSaveable { mutableStateOf(false) }
     var confirmRestore by rememberSaveable { mutableStateOf(false) }   // V4-1
-    var confirmReplace by rememberSaveable { mutableStateOf(false) }   // V4-7
-    var zfOpen by rememberSaveable { mutableStateOf(false) }           // v5.7 教务导入页
-    var zfResult by remember { mutableStateOf<ZfsoftParser.ParseResult?>(null) }
-    var zfSource by rememberSaveable { mutableStateOf("") }
-
     val detail = courses.firstOrNull { it.id == detailId }
     val editTarget = courses.firstOrNull { it.id == editId }
     val pendingDeleteAll = courses.firstOrNull { it.id == pendingDeleteAllId }
 
     fun reload() { courses = ScheduleStore.loadCourses(context) }
-
-    // ---- 导入（S5/S6/S7/S8） ----
-    fun doImport(merge: Boolean) {
-        val parsed = ScheduleShare.decode(importText)
-        if (parsed == null) {
-            importError = "分享码无效或不完整，请重新粘贴完整的分享码"
-            return
-        }
-        if (parsed.courses.isEmpty() && parsed.skipped == 0) {
-            importError = "对方的课表是空的，没有可导入的课程"
-            return
-        }
-        val (term, imported, skipped) = parsed
-        // S7：自身去重 + 全字段去重键（名称/星期/起止节/周次）
-        fun key(c: Course) = "${c.name}|${c.weekday}|${c.startPeriod}|${c.endPeriod}|${ScheduleStore.compactWeeks(c.weeks)}"
-        val distinct = imported.distinctBy { key(it) }
-
-        if (merge) {
-            val existingKeys = courses.map { key(it) }.toSet()
-            val toAdd = distinct.filterNot { key(it) in existingKeys }
-            // S8：合并导入一律保留本机学期起始日
-            if (!ScheduleStore.saveCourses(context, courses + toAdd)) {
-                importError = "课表数据损坏，已停止写入；请先重置课表"
-                return
-            }
-            Toast.makeText(
-                context,
-                "已合并导入 ${toAdd.size} 个时段" +
-                    (if (distinct.size != toAdd.size) "（去重跳过 ${distinct.size - toAdd.size}）" else "") +
-                    (if (skipped > 0) "，跳过 $skipped 条非法记录" else ""),
-                Toast.LENGTH_LONG,
-            ).show()
-        } else {
-            // S6：替换前自动备份；S8：覆盖学期起始日需显式勾选，且先设日期再保存
-            context.getSharedPreferences("schedule", android.content.Context.MODE_PRIVATE)
-                .edit().putString("courses_backup", org.json.JSONArray().let { a ->
-                    courses.forEach { co ->
-                        a.put(org.json.JSONObject()
-                            .put("name", co.name).put("teacher", co.teacher).put("location", co.location)
-                            .put("weekday", co.weekday).put("start", co.startPeriod).put("end", co.endPeriod)
-                            .put("weeks", ScheduleStore.compactWeeks(co.weeks)))
-                    }
-                    a.toString()
-                }).apply()
-            if (!ScheduleStore.saveCourses(context, distinct)) {
-                importError = "课表数据损坏，已停止写入；请先重置课表"
-                return
-            }
-            // V4-14：课表写入成功后才动学期起始日（失败不会半改）
-            if (importTermOverride && term.isNotBlank()) {
-                val ok = runCatching {
-                    ScheduleStore.setTermStart(context, java.time.LocalDate.parse(term))
-                }.getOrDefault(false)
-                if (!ok) Toast.makeText(context, "分享的学期起始日不合法，已保留本机设置", Toast.LENGTH_SHORT).show()
-            }
-            Toast.makeText(
-                context,
-                "已替换为分享的课表（${distinct.size} 个时段，原课表已备份）" +
-                    (if (skipped > 0) "，跳过 $skipped 条非法记录" else ""),
-                Toast.LENGTH_LONG,
-            ).show()
-        }
-        showImport = false
-        importText = ""
-        importError = ""
-        reload()
-    }
-
-    // ---- 教务导入落库（v5.7）：与分享码导入同一套去重/备份/损坏保护规则 ----
-    fun applyExternal(imported: List<Course>, merge: Boolean) {
-        fun key(c: Course) = c.name + "|" + c.weekday + "|" + c.startPeriod + "|" + c.endPeriod +
-            "|" + ScheduleStore.compactWeeks(c.weeks)
-        val distinct = imported.distinctBy { key(it) }
-        if (distinct.isEmpty()) {
-            Toast.makeText(context, "教务课表里没有可导入的课程", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (merge) {
-            val existing = courses.map { key(it) }.toSet()
-            val toAdd = distinct.filterNot { key(it) in existing }
-            if (!ScheduleStore.saveCourses(context, courses + toAdd)) {
-                Toast.makeText(context, "课表数据损坏，已停止写入；请先重置课表", Toast.LENGTH_LONG).show()
-                return
-            }
-            Toast.makeText(
-                context,
-                "已合并导入 " + toAdd.size + " 个时段" +
-                    (if (toAdd.size != distinct.size) "（重复跳过 " + (distinct.size - toAdd.size) + "）" else ""),
-                Toast.LENGTH_LONG,
-            ).show()
-        } else {
-            // 替换前自动备份：与分享码替换导入完全相同的 JSON 结构（「从备份恢复」按此解析）
-            context.getSharedPreferences("schedule", android.content.Context.MODE_PRIVATE)
-                .edit().putString("courses_backup", org.json.JSONArray().let { a ->
-                    courses.forEach { co ->
-                        a.put(org.json.JSONObject()
-                            .put("name", co.name).put("teacher", co.teacher).put("location", co.location)
-                            .put("weekday", co.weekday).put("start", co.startPeriod).put("end", co.endPeriod)
-                            .put("weeks", ScheduleStore.compactWeeks(co.weeks)))
-                    }
-                    a.toString()
-                }).apply()
-            if (!ScheduleStore.saveCourses(context, distinct)) {
-                Toast.makeText(context, "课表数据损坏，已停止写入；请先重置课表", Toast.LENGTH_LONG).show()
-                return
-            }
-            Toast.makeText(context, "已替换为教务课表（" + distinct.size + " 个时段，原课表已备份）", Toast.LENGTH_LONG).show()
-        }
-        reload()
-    }
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -241,8 +125,7 @@ fun ScheduleScreen() {
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item { ScreenHeader("课表") }
-
+            // 标题栏由外层（学业页）提供，这里不再画「课表」大标题
             // ---- 警示横幅（S10/S11/S22） ----
             if (ScheduleStore.dataCorrupt) {
                 item {
@@ -308,56 +191,9 @@ fun ScheduleScreen() {
                 }
             }
 
-            // ---- 分享 / 导入 ----
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = {
-                            val code = ScheduleShare.encode(courses, ScheduleStore.termStart(context).toString())
-                            if (code == null) {
-                                Toast.makeText(
-                                    context,
-                                    "课表过大，放不进分享码（请精简课程后再试）",   // V4-4
-                                    Toast.LENGTH_LONG,
-                                ).show()
-                                return@OutlinedButton
-                            }
-                            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
-                                as android.content.ClipboardManager
-                            cm.setPrimaryClip(android.content.ClipData.newPlainText("课表分享码", code))
-                            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(android.content.Intent.EXTRA_TEXT,
-                                    "我的课表分享码（校园助手 App 课表页点「导入课表」）：\n$code")
-                            }
-                            runCatching {
-                                context.startActivity(android.content.Intent.createChooser(send, "分享课表"))
-                            }
-                            Toast.makeText(context, "分享码已生成并复制，发给同学即可一键导入", Toast.LENGTH_SHORT).show()
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("📤 分享课表") }
-                    OutlinedButton(
-                        onClick = {
-                            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
-                                as android.content.ClipboardManager
-                            val text = runCatching {
-                                cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
-                            }.getOrNull().orEmpty()
-                            importText = if (text.contains("FAFUSCH1:")) text else ""
-                            importError = ""
-                            showImport = true
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("📥 导入课表") }
-                }
-                // v5.7：从教务系统直接拉课表（账号登录 / 网页登录两条路）
-                OutlinedButton(
-                    onClick = { zfResult = null; zfSource = ""; zfOpen = true },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("🏫 从教务系统导入课表（金山学院 / 校本部）")
-                }
+                // v5.9.4：分享码与教务导入入口都撤了 —— 教务同步（学业页 → 同步）会连课表一起写进来，
+                // 手动倒分享码不再有使用场景。备份恢复保留：替换课表前会自动备份，这是唯一的回滚口。
                 // V4-1：备份可恢复（不再只写不读）
                 val backup = ScheduleStore.backupInfo(context)
                 if (backup != null) {
@@ -438,7 +274,11 @@ fun ScheduleScreen() {
         }
 
         Column(
-            modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
+            // v5.9.4：底栏改成常驻的悬浮玻璃条后，FAB 原来贴着屏幕底边会被它整块盖住。
+            // 这里把手动留白抬到底栏之上（面板约 66dp + 外层 10dp + 呼吸位）。
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 96.dp),
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -464,23 +304,6 @@ fun ScheduleScreen() {
                 icon = { Icon(Icons.Filled.Add, contentDescription = null) },
                 text = { Text("添加课程") },
             )
-        }
-
-        // ---- 教务导入页（v5.7）：全屏盖在课表之上，自绘返回栏 + BackHandler ----
-        if (zfOpen) {
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                color = MaterialTheme.colorScheme.surface,
-            ) {
-                ZfsoftImportScreen(
-                    onBack = { zfOpen = false },
-                    onResult = { result, source ->
-                        zfResult = result
-                        zfSource = source
-                        zfOpen = false
-                    },
-                )
-            }
         }
     }
 
@@ -557,31 +380,6 @@ fun ScheduleScreen() {
         )
     }
 
-    // V4-7：替换导入二次确认
-    if (confirmReplace) {
-        val parsedCount = ScheduleShare.decode(importText)?.courses?.size ?: 0
-        AlertDialog(
-            onDismissRequest = { confirmReplace = false },
-            title = { Text("替换导入？") },
-            text = {
-                Text(
-                    "将用 $parsedCount 条课程替换当前 ${courses.size} 条课表。\n" +
-                        "原课表已自动备份，可在课表页点「从备份恢复」找回。确定吗？",
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmReplace = false
-                    doImport(false)
-                }) { Text("确定替换") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmReplace = false }) { Text("取消") }
-            },
-        )
-    }
-
     // V4-1：从备份恢复确认
     if (confirmRestore) {
         AlertDialog(
@@ -608,52 +406,6 @@ fun ScheduleScreen() {
             dismissButton = {
                 TextButton(onClick = { confirmRestore = false }) { Text("取消") }
             },
-        )
-    }
-
-    // ---- 导入弹窗（S8：学期起始日显式勾选） ----
-    if (showImport) {
-        AlertDialog(
-            onDismissRequest = { showImport = false },
-            title = { Text("📥 导入课表") },
-            text = {
-                Column(
-                    Modifier.imePadding().verticalScroll(rememberScrollState()),   // S16
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (importError.isNotBlank()) {
-                        Text(importError, color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall)
-                    }
-                    Text("粘贴同学发的分享码（FAFUSCH1: 开头）：",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface)
-                    OutlinedTextField(
-                        value = importText,
-                        onValueChange = { importText = it; importError = "" },
-                        Modifier.fillMaxWidth().heightIn(max = 120.dp),
-                        label = { Text("分享码") },
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        androidx.compose.material3.Checkbox(
-                            checked = importTermOverride,
-                            onCheckedChange = { importTermOverride = it },
-                        )
-                        Text("替换导入时同时使用对方的学期起始日（合并导入永不覆盖）",
-                            style = MaterialTheme.typography.labelSmall)
-                    }
-                    Text("合并＝加到现有课表后（全字段去重）；替换＝备份后清空导入。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
-                }
-            },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { doImport(true) }) { Text("合并导入") }
-                    Button(onClick = { confirmReplace = true }) { Text("替换导入") }   // V4-7
-                }
-            },
-            dismissButton = { TextButton(onClick = { showImport = false }) { Text("取消") } },
         )
     }
 
@@ -684,85 +436,7 @@ fun ScheduleScreen() {
             },
         )
     }
-
-    // ---- 教务课表解析结果预览（v5.7） ----
-    zfResult?.let { res ->
-        AlertDialog(
-            onDismissRequest = { zfResult = null },
-            title = { Text("教务课表已解析") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        "来源：" + zfSource + "　共 " + res.courses.size + " 个时段 / " +
-                            res.courseNames + " 门课",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        "先核对下面前几条的星期与节次，确认没错位再导入：",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    res.courses.take(5).forEach { c ->
-                        Text(
-                            "· " + zfWeekdayLabel(c.weekday) + " 第 " + c.startPeriod + "-" +
-                                c.endPeriod + " 节　" + c.name +
-                                (if (c.location.isNotBlank()) "（" + c.location + "）" else ""),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    if (res.courses.size > 5) {
-                        Text(
-                            "…其余 " + (res.courses.size - 5) + " 个时段略",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (res.warnings.isNotEmpty()) {
-                        Text(
-                            res.warnings.joinToString("；"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    Text(
-                        "教务课表不含学期起始日与校历，周次按本机学期起始日推算；" +
-                            "合并＝加到现有课表后（去重），替换＝先备份现有课表再清空导入。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = {
-                        applyExternal(res.courses, true)
-                        zfResult = null
-                    }) { Text("合并导入") }
-                    Button(onClick = {
-                        applyExternal(res.courses, false)
-                        zfResult = null
-                    }) { Text("替换导入") }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { zfResult = null }) { Text("取消") }
-            },
-        )
-    }
 }
-
-/** 星期几的短名称：1→周一 … 7→周日 */
-private fun zfWeekdayLabel(w: Int): String =
-    when (w) {
-        1 -> "周一"
-        2 -> "周二"
-        3 -> "周三"
-        4 -> "周四"
-        5 -> "周五"
-        6 -> "周六"
-        7 -> "周日"
-        else -> "第" + w + "天"
-    }
 
 // ======================= 周表格（跨节占格） =======================
 

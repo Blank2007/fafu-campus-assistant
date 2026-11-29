@@ -63,7 +63,7 @@ import java.time.LocalTime
  * 4. 详情页可以**切换方向**（从校区出发 / 回校区），默认只看从校区出发那一程
  */
 @Composable
-fun BusScreen() {
+fun BusScreen(showHeader: Boolean = true) {
     var filter by rememberSaveable { mutableStateOf("") }      // "" = 全部
     var detailName by rememberSaveable { mutableStateOf("") }
     val detail = BusData.routes.firstOrNull { it.name == detailName }
@@ -80,7 +80,8 @@ fun BusScreen() {
     val scenes = if (filter.isBlank()) BusData.activeSceneIds() else listOf(filter)
 
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("附近公交 · 南平校区")
+        // 独立成页时自带标题；并进「日常」页后由外层给标题，这里让位
+        if (showHeader) ScreenHeader("附近公交 · 南平校区")
 
         // 目的地筛选：只列「真的有线路到达」的场景，避免点进去空空如也
         LazyRow(

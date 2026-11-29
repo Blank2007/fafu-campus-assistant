@@ -1,5 +1,6 @@
 package com.campusglass.schedule
 
+import android.util.Log
 import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.URL
@@ -24,6 +25,18 @@ class ZfsoftException(message: String) : Exception(message)
 object ZfsoftClient {
 
     val CHARSET: Charset = Charset.forName("GB2312")
+
+    private const val TAG = "Zfsoft"
+
+    /**
+     * 登录「成功」但紧接着抓页被踢回登录页时的提示。
+     *
+     * 2026-11-30 真机实测：验证码图放太久（约 10 分钟）再提交，教务会先返回 302（看着像登录成功），
+     * 随后每个功能页又 302 回登录页。原来的文案「登录状态已失效，请重新登录」会让人以为账号有问题，
+     * 实际只要点「换验证码」拿张新的、立刻提交就好 —— 所以文案里必须给出这条可操作建议。
+     */
+    private const val SESSION_LOST =
+        "登录状态没保住（验证码有效期很短，隔久了提交就会这样）。点「换验证码」刷新一张，然后马上点同步"
 
     private const val UA =
         "Mozilla/5.0 (Linux; Android 15; Pixel) AppleWebKit/537.36 " +
@@ -144,12 +157,33 @@ object ZfsoftClient {
             )
             val referer = sitePath("xs_main.aspx?xh=" + sid)
             val resp = get(url, referer = referer)
-            if (resp.code in 300..399) throw ZfsoftException("登录状态已失效，请重新登录后再抓取")
+            if (resp.code in 300..399) throw ZfsoftException(SESSION_LOST)
             val html = resp.text()
             if (html.contains("txtSecretCode") && html.contains("验证码")) {
-                throw ZfsoftException("登录状态已失效，请重新登录后再抓取")
+                throw ZfsoftException(SESSION_LOST)
             }
             if (html.isBlank()) throw ZfsoftException("课表页返回了空内容，请重试")
+            return html
+        }
+
+        /**
+         * 抓任意「左菜单功能页」（考试查询 / 成绩查询 / 班级课表都走这里）。
+         *
+         * [path] 是页面文件名（如 "xskscx.aspx"），[gn] 是菜单功能号（如 "N121603"）。
+         * 登录态失效时教务会 302 回登录页，这里统一抛 [ZfsoftException]，由调用方决定是
+         * 整轮同步失败还是只丢这一页。
+         */
+        fun fetchModuleHtml(studentId: String, name: String, path: String, gn: String): String {
+            val sid = percentEncode(studentId.trim())
+            val url = sitePath(path + "?xh=" + sid + "&xm=" + percentEncode(name) + "&gnmkdm=" + gn)
+            val referer = sitePath("xs_main.aspx?xh=" + sid)
+            val resp = get(url, referer = referer)
+            if (resp.code in 300..399) throw ZfsoftException(SESSION_LOST)
+            val html = resp.text()
+            if (html.contains("txtSecretCode") && html.contains("验证码")) {
+                throw ZfsoftException(SESSION_LOST)
+            }
+            if (html.isBlank()) throw ZfsoftException("页面返回了空内容")
             return html
         }
 
@@ -206,6 +240,11 @@ object ZfsoftClient {
                 val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
                 collectCookies(conn)
                 val location = conn.getHeaderField("Location")
+                // 诊断日志：只在 debug 包 / 显式开日志的机器上输出（Log.isLoggable 默认只放行 INFO+）
+                if (Log.isLoggable(TAG, Log.DEBUG)) {
+                    val cookieNames = cookies.entries.joinToString(",") { it.key + "@" + it.value.length }
+                    Log.d(TAG, "$method $url -> $code loc=${location.orEmpty()} cookies=[$cookieNames] prefix='$prefix'")
+                }
                 return Resp(code, bytes, url, location)
             } finally {
                 conn.disconnect()

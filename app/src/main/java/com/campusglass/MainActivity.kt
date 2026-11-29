@@ -21,9 +21,6 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -43,10 +40,9 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.automirrored.filled.Assignment
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.LocalShipping
-import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,8 +51,15 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.OnBackPressedDispatcherOwner
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.lifecycle.Lifecycle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,21 +78,26 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.foundation.border
 import androidx.compose.ui.unit.dp
-import com.campusglass.bus.BusScreen
-import com.campusglass.pickup.PickupScreen
-import com.campusglass.schedule.ScheduleScreen
+import com.campusglass.ui.edu.EduNav
+import com.campusglass.ui.edu.EduScreen
+import com.campusglass.ui.daily.DailyNav
+import com.campusglass.ui.daily.DailyScreen
 import com.campusglass.ui.glass.LocalGlass
 import com.campusglass.ui.glass.acrylic
 import com.campusglass.ui.glass.glassBackground
 import com.campusglass.ui.glass.rememberGlassState
 import com.campusglass.ui.home.HomeScreen
 import com.campusglass.ui.motion.LocalMotion
+import com.campusglass.ui.motion.LocalTabActive
+import com.campusglass.ui.motion.dur
 import com.campusglass.ui.motion.MotionPrefs
 import com.campusglass.ui.motion.motionSpec
 import com.campusglass.ui.motion.rememberMotionSpec
@@ -173,11 +181,18 @@ private fun findActivity(context: android.content.Context): android.app.Activity
     return null
 }
 
+/**
+ * v5.7：公交与快递合成「日常」一页（页内分段切换），两者都不是每天必看，
+ * 但都是"出门前后随手查一下"的内容，放一起才不会把底栏挤成功能清单。
+ * v5.9：课表并入「学业」当第一段（同样页内分段），底栏回到 4 项：
+ * 首页 / 学业 / 日常 / 设置。课表是学期内天天要看的，也放进学业不丢可及性。
+ */
 private enum class Tab(val label: String, val icon: ImageVector) {
     HOME("首页", Icons.Filled.Home),
-    SCHEDULE("课表", Icons.Filled.School),
-    PICKUP("快递", Icons.Filled.LocalShipping),
-    BUS("公交", Icons.Filled.DirectionsBus),
+    // 学业（v5.9）：考试/成绩/实践课/调停课。原来挂在首页当二级页，
+    // 用户要求提到导航栏第二位 —— 教务数据是学期内高频要看的，藏在首页卡片后面太深。
+    EDU("学业", Icons.AutoMirrored.Filled.Assignment),
+    DAILY("日常", Icons.Filled.Apps),
     SETTINGS("设置", Icons.Filled.Settings),
 }
 
@@ -220,38 +235,9 @@ fun CampusGlassApp() {
     }
     val acrylicOn = ThemePrefs.acrylicEnabled.value
 
-    // 底栏自动隐藏：内容下滑隐藏，上滑出现
-    var barVisible by rememberSaveable { mutableStateOf(true) }   // A2
-    // 切 Tab 时内容自动回到顶部，底栏必须跟着重新出现，否则新页面根本没有导航入口
-    androidx.compose.runtime.LaunchedEffect(tab) { barVisible = true }
-    // 滞后判定：下滑要累计超过 28dp 才隐藏（列表轻微回弹不再让底栏"抖"），上滑则立刻出现
-    val hideThresholdPx = with(LocalDensity.current) { 28.dp.toPx() }
-    // 用户在设置里关掉「底栏自动隐藏」时，底栏必须常驻（否则界面又没有导航入口了）
-    val autoHide = m.barAutoHide
-    androidx.compose.runtime.LaunchedEffect(autoHide) { if (!autoHide) barVisible = true }
-    val scrollConn = remember(hideThresholdPx, autoHide) {
-        object : NestedScrollConnection {
-            /** 本次下滑的累计位移（向上滑立即清零） */
-            var downAcc = 0f
-
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (!autoHide) return Offset.Zero
-                val dy = available.y
-                if (dy > 0f) {
-                    // 上滑：出现要快，不留滞后
-                    downAcc = 0f
-                    if (!barVisible) barVisible = true
-                } else if (dy < 0f && barVisible) {
-                    downAcc -= dy
-                    if (downAcc > hideThresholdPx) {
-                        barVisible = false
-                        downAcc = 0f
-                    }
-                }
-                return Offset.Zero
-            }
-        }
-    }
+    // v5.9.4：底栏常驻，不再随下滑收起。
+    // 它是液态玻璃悬浮条 —— 半透明、能看见背后内容滚过去，本来就不该"藏起来"；
+    // 而且真收起时导航入口跟着消失，用户第一反应是找不到 Tab。
 
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().layerBackdrop(bgBackdrop)) {
@@ -275,12 +261,7 @@ fun CampusGlassApp() {
                 containerColor = Color.Transparent,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
-                    AnimatedVisibility(
-                        visible = barVisible,
-                        enter = m.barEnter,
-                        exit = m.barExit,
-                    ) {
-                        Box(
+                    Box(
                             Modifier
                                 .fillMaxWidth()
                                 .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
@@ -291,17 +272,20 @@ fun CampusGlassApp() {
                             // 面板不自己画渐变/描边：模糊、边缘折射、色散、内外阴影全部由库的
                             // drawBackdrop 完成 —— 它真的去采样背后的图层，而不是"假装透明"。
                             val barShape = RoundedCornerShape(26.dp)
-                            // 面板底色：真实模糊 + 折射已经给了玻璃感，这层只留很淡的主题色，
-                            // 用于保住图标/文字的对比度；压太重会把背后的内容抹平。
+                            // 面板底色：真实模糊 + 折射已经给了玻璃感，这层只留极淡的一层，
+                            // 用于保住图标/文字的对比度；压太重会把背后的内容整块抹平。
                             // 深色主题下页面背景本身就是深棕黑，若再压一层深色 tint，面板与背景几乎同色，
                             // 玻璃感全靠不存在——所以深色用"提亮"策略（一层淡白），浅色用主题色淡染。
+                            // v5.9.2：tint 从 0.14/0.50 降到 0.055/0.20。
+                            // 液态玻璃的重点就是「背后的内容能透过来看到」，原来那层 tint 太厚，
+                            // 底下滚过去的课表/卡片被压成一片均匀的灰蓝，等于又变回不透明面板。
                             val glassTint =
-                                if (dark) Color.White.copy(alpha = 0.14f)
+                                if (dark) Color.White.copy(alpha = 0.09f)
                                 else androidx.compose.ui.graphics.lerp(
                                     Color.White,
                                     MaterialTheme.colorScheme.primary,
                                     0.05f,
-                                ).copy(alpha = 0.50f)
+                                ).copy(alpha = 0.20f)
                             val reduce = MotionPrefs.reduceMotion.value
                             var pressing by remember { mutableStateOf(false) }
                             // 液态形变：按下时整条栏极轻微鼓起，强度跟随「按压反馈」设置
@@ -336,15 +320,23 @@ fun CampusGlassApp() {
                                     shape = { barShape },
                                     effects = {
                                         vibrancy()                            // 提亮背景色彩，玻璃才"透"
-                                        blur(6.dp.toPx())                     // 背后真实模糊
-                                        lens(22.dp.toPx(), 26.dp.toPx())      // 边缘折射（液态玻璃的灵魂）
+                                        // v5.9.2：模糊半径 6dp → 2.5dp → 4dp。
+                                        // 6dp 把背后内容糊成一片、2.5dp 又太清楚（背后文字碎成一片彩点），
+                                        // 4dp 是"看得出后面有东西、但读不清上面的字"的磨砂档位。
+                                        blur(4.dp.toPx())                     // 背后真实模糊
+                                        // v5.9.3：面板不再用 lens()。折射的采样半径一旦贴近图层边缘就会越界，
+                                        // 把远处的内容卷进来 —— 实测底栏最右侧（设置那一格）凭空出现一块蓝色玻璃，
+                                        // 里面还带着模糊的图标副本。玻璃感靠 vibrancy + blur + 高光/内阴影已经够了。
                                     },
                                     highlight = {
-                                        Highlight.Default.copy(alpha = if (dark) 0.9f else 1f)
+                                        // v5.9.1：面板自身的高光压到 0.75/0.85。
+                                        // 原来 0.9/1.0 的面板高光 + 胶囊高光会叠成两条平行的白线，看着很脏。
+                                        Highlight.Default.copy(alpha = if (dark) 0.75f else 0.85f)
                                     },
                                     shadow = { Shadow(alpha = if (dark) 0.6f else 0.45f) },
                                     innerShadow = {
-                                        InnerShadow(radius = 6.dp, alpha = if (dark) 0.45f else 0.25f)
+                                        // v5.9.2：内阴影也压薄，边缘不能糊掉背后的内容
+                                        InnerShadow(radius = 5.dp, alpha = if (dark) 0.22f else 0.14f)
                                     },
                                     onDrawSurface = { drawRect(glassTint) },
                                 )
@@ -365,11 +357,63 @@ fun CampusGlassApp() {
                                 // 把整条底栏（面板 + 图标文字）录成一层，胶囊用这层做 backdrop —— 否则胶囊的 backdrop
                                 // 只有页面背景，会把压在上面的图标整块不透明地盖掉（实测首页 tab 直接消失）。
                                 val barLayer = rememberLayerBackdrop()
+                                // v5.9：面板单独铺一层（不含图标文字），专门给选中胶囊当 backdrop。
+                                // 之前胶囊的 backdrop 是「面板 + 图标文字」这一整层，折射会把图标和标签再画一份副本，
+                                // 压在真图标上 —— 放大截图能看到图标发虚、边缘长毛刺、选中项文字下面多一条残影。
+                                // 现在胶囊只折射面板（即页面的模糊背景），图标文字最后画在最上层，永远清晰。
+                                Row(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .then(barSurface)
+                                        .layerBackdrop(barLayer),
+                                ) {}
+                                // 滑动玻璃胶囊（酷安同款）：选中项不是一块死色块，而是一片真的会折射背后内容的凸透镜，
+                                // 位置随 selPos 连续滑动；半透明，所以图标/文字照样透得出来。
+                                // 选中胶囊用主题色淡染，玻璃底 + 一点品牌色（酷安的配色思路）。
+                                // v5.9.1：胶囊原来是 52dp 高 (tabW-12dp 宽)，实测面板只有 ~66dp 高，
+                                // 上下只剩 7dp、左右只剩 6dp —— 胶囊几乎贴着面板边缘，两层的高光互相打架，
+                                // 看起来像"塞不进去"。收成 44dp x (tabW-20dp)，四周留出等量的呼吸位。
+                                // v5.9.2：选中胶囊的染色同样减半（0.20/0.18 → 0.10/0.09），
+                                // 否则选中项那块比其他地方更不透明，整条栏只有它"不漏光"。
+                                // v5.9.3：胶囊染色从 0.10/0.09 提到 0.17/0.14。
+                                // 之前那档太淡，胶囊几乎只剩一圈描边，看不出"选中"这件事；
+                                // 0.17 在深色上仍然半透明，背后内容照样透得出来。
+                                val capsuleTint =
+                                    MaterialTheme.colorScheme.primary.copy(
+                                        alpha = if (dark) 0.17f else 0.14f
+                                    )
+                                if (liquidOn) {
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.CenterStart)
+                                            .offset(x = tabW * selPos + 6.dp)
+                                            .width(tabW - 12.dp)
+                                            .height(50.dp)
+                                            .drawBackdrop(
+                                                backdrop = barLayer,
+                                                shape = { RoundedCornerShape(18.dp) },
+                                                // v5.9.3：胶囊不再用 lens()。折射在边缘只会把邻近内容拉出一份模糊副本，
+                                                // 肉眼看到的是重影（选中项文字下面多一条残影）。玻璃感靠模糊 + 高光 + 内阴影即可。
+                                                effects = {},
+                                                // v5.9.1：胶囊高光换成 Plain（沿轮廓均匀一圈），比 Default 的「左上最亮、
+                                                // 右下几乎没线」干净 —— Default 那种斜向衰减在厚胶囊上会显得一边白一边脏。
+                                                highlight = {
+                                                    Highlight.Plain.copy(alpha = if (dark) 0.55f else 0.65f)
+                                                },
+                                                shadow = { Shadow(alpha = if (dark) 0.40f else 0.28f) },
+                                                innerShadow = {
+                                                    InnerShadow(radius = 3.dp, alpha = if (dark) 0.36f else 0.20f)
+                                                },
+                                                onDrawSurface = {
+                                                    // 选中胶囊用主题色淡染，酷安那种「玻璃底 + 一点品牌色」
+                                                    drawRect(capsuleTint)
+                                                },
+                                            )
+                                    )
+                                }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .then(barSurface)
-                                        .layerBackdrop(barLayer)
                                         .then(pressObserver),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
@@ -384,9 +428,12 @@ fun CampusGlassApp() {
                                     Column(
                                         Modifier
                                             .weight(1f)
-                                            .clip(RoundedCornerShape(18.dp))
+                                            // v5.9.4：tab 的点击热区形状从 18dp 圆角改成胶囊（50%）。
+                                            // 152x54dp 的格子配 18dp 圆角，按下时那圈 ripple 看着就是个圆角方块，
+                                            // 和底下的胶囊对不上；改成 50% 后 ripple 跟选中胶囊同形。
+                                            .clip(RoundedCornerShape(percent = 50))
                                             .pressable(pressedScale = 0.93f) { tab = t }
-                                            .padding(vertical = 9.dp),
+                                            .padding(vertical = 10.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
                                         Box(
@@ -416,76 +463,109 @@ fun CampusGlassApp() {
                                     }
                                 }
                             }
-                                // 滑动玻璃胶囊（酷安同款）：选中项不是一块死色块，而是一片真的会折射背后内容的凸透镜，
-                                // 位置随 selPos 连续滑动；半透明，所以图标/文字照样透得出来。
-                                // 选中胶囊用主题色淡染，玻璃底 + 一点品牌色（酷安的配色思路）。
-                                val capsuleTint =
-                                    MaterialTheme.colorScheme.primary.copy(
-                                        alpha = if (dark) 0.20f else 0.18f
-                                    )
-                                if (liquidOn) {
-                                    Box(
-                                        Modifier
-                                            .align(Alignment.CenterStart)
-                                            .offset(x = tabW * selPos + 6.dp)
-                                            .width(tabW - 12.dp)
-                                            .height(52.dp)
-                                            .drawBackdrop(
-                                                backdrop = barLayer,
-                                                shape = { RoundedCornerShape(20.dp) },
-                                                effects = {
-                                                    lens(
-                                                        12.dp.toPx(),
-                                                        16.dp.toPx(),
-                                                        chromaticAberration = true,
-                                                    )
-                                                },
-                                                highlight = {
-                                                    Highlight.Default.copy(alpha = if (dark) 0.8f else 1f)
-                                                },
-                                                shadow = { Shadow(alpha = if (dark) 0.5f else 0.35f) },
-                                                innerShadow = {
-                                                    InnerShadow(radius = 4.dp, alpha = if (dark) 0.55f else 0.30f)
-                                                },
-                                                onDrawSurface = {
-                                                    // 选中胶囊用主题色淡染，酷安那种「玻璃底 + 一点品牌色」
-                                                    drawRect(capsuleTint)
-                                                },
-                                            )
-                                    )
-                                }
                             }
                         }
-                    }
                 },
             ) { padding ->
                 Box(
                     Modifier
                         .fillMaxSize()
                         .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
-                        .padding(padding)
-                        .nestedScroll(scrollConn)
+                        // v5.9.2：只吃掉顶部（状态栏/AppBar）那部分 inset，底部不再为底栏留白。
+                        // 底栏是悬浮玻璃条，内容应该从它下面滑过去 —— 玻璃背后没东西，液态玻璃就只剩一块灰板。
+                        .padding(top = padding.calculateTopPadding())
                         .layerBackdrop(contentBackdrop)
                 ) {
-                    AnimatedContent(
-                        targetState = tab,
-                        // fade-through：旧页 110ms 先退，新页淡入 + 轻微放大归位。
-                        // 不再横向滑 1/4 屏 —— 底栏 Tab 是"换内容"不是"翻页"，横向位移会让人误以为能左右滑。
-                        transitionSpec = { m.tabEnter togetherWith m.tabExit },
-                        label = "tab",
-                    ) { t ->
-                        when (t) {
-                            Tab.HOME -> HomeScreen(onGoto = { tab = homeTabOf(it) })
-                            Tab.PICKUP -> PickupScreen()
-                            Tab.SCHEDULE -> ScheduleScreen()
-                            Tab.BUS -> BusScreen()
-                            Tab.SETTINGS -> SettingsScreen()
+                    // v5.9.5：底栏 Tab 的内容改成「访问过就常驻」，不再每次切页都重新组合。
+                    // 原来用 AnimatedContent：目标页在切换那一帧才开始组合，课表 8×12 网格 + 学业
+                    // 五段列表要 60~100ms，正好压在切页动画里，看着就是「一卡一卡、等动画播完才出内容」。
+                    // 现在组合只付一次，之后切回来只是 alpha 交叉；滚动位置、选中的分段也顺带保住了。
+                    // 没访问过的页面不预先组合，避免拖慢冷启动。
+                    val visitedTabs = remember { mutableStateListOf(Tab.HOME) }
+                    LaunchedEffect(tab) { if (tab !in visitedTabs) visitedTabs.add(tab) }
+                    // v5.9.5 保留原 AnimatedContent 的观感：淡入 + 从 0.97 放大 + 微微上浮 10dp，
+                    // 但把「40ms 延迟、220ms 淡入、缩放/位移三段叠一起」压成一段 200ms 同时跑 ——
+                    // 内容第一帧就在，动画只是给眼睛一个交接，不会再有「等动画播完才出内容」。
+                    // 「减少动效」时只留淡入淡出；设置里选「无动画」时 duration 为 0，硬切。
+                    val tabAnimated = MotionPrefs.tabStyle.value == MotionPrefs.TabStyle.FADE
+                    val tabReduced = MotionPrefs.reduceMotion.value
+                    // 时长跟着设置里的「动画速度」走；切页比其它淡入淡出再慢一档（440ms 基准），
+                    // 让「旧页淡出、新页放大淡入」这两层能看清。选了「无动画」就 0ms 硬切。
+                    val tabSpec = if (tabAnimated) {
+                        tween(dur(440, MotionPrefs.speed.value.factor))
+                    } else {
+                        tween<Float>(0)
+                    }
+                    val liftPx = with(LocalDensity.current) { 10.dp.toPx() }
+                    Box(Modifier.fillMaxSize()) {
+                        Tab.entries.forEach { t ->
+                            if (t !in visitedTabs) return@forEach
+                            val active = t == tab
+                            key(t) {
+                                val pageProgress by animateFloatAsState(
+                                    targetValue = if (active) 1f else 0f,
+                                    animationSpec = tabSpec,
+                                    label = "tabPage",
+                                )
+                                TabBackScope(active = active) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .zIndex(if (active) 1f else 0f)
+                                            .graphicsLayer {
+                                                alpha = pageProgress
+                                                val p = pageProgress
+                                                if (!tabReduced) {
+                                                    val sc = 0.97f + 0.03f * p
+                                                    scaleX = sc
+                                                    scaleY = sc
+                                                    translationY = (1f - p) * liftPx
+                                                }
+                                                // 淡出走完才把页面挪出视口：graphicsLayer 的位移会进命中测试的
+                                                // 逆变换，屏幕上任何一点都落不进它的布局范围，不会误触。
+                                                // 淡出途中留在原位，否则会「瞬间消失」而不是渐变。
+                                                if (!active && p <= 0.01f) translationY = 200_000f
+                                            },
+                                    ) {
+                                        when (t) {
+                                            Tab.HOME -> HomeScreen(onGoto = { k -> tab = homeTabOf(k) })
+                                            Tab.EDU -> EduScreen()
+                                            Tab.DAILY -> DailyScreen()
+                                            Tab.SETTINGS -> SettingsScreen()
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+/**
+ * v5.9.5：Tab 页面常驻后，藏在后台的页面不能再抢返回键。
+ * 页面内部可能注册了 BackHandler（比如学业页开着同步页），真实返回键只该由当前页处理，
+ * 所以非活跃页拿一个自己的空 dispatcher —— 注册照常成功，但永远没人触发。
+ */
+@Composable
+private fun TabBackScope(active: Boolean, content: @Composable () -> Unit) {
+    val real = LocalOnBackPressedDispatcherOwner.current
+    val dummy = remember(real) { DummyBackOwner(real?.lifecycle) }
+    CompositionLocalProvider(
+        // 双保险：既把活跃状态告诉页面（页面自己 enabled = LocalTabActive.current），
+        // 也给隐藏页一个空 dispatcher —— 万一哪里漏了判断，注册进去的 BackHandler 也不会被触发。
+        LocalOnBackPressedDispatcherOwner provides (if (active) real ?: dummy else dummy),
+        LocalTabActive provides active,
+        content = content,
+    )
+}
+
+private class DummyBackOwner(private val life: Lifecycle?) : OnBackPressedDispatcherOwner {
+    override val onBackPressedDispatcher = OnBackPressedDispatcher()
+    override val lifecycle: Lifecycle
+        get() = life ?: throw IllegalStateException("LifecycleOwner 未提供")
 }
 
 /** 软件背景：自定义图片（按屏幕尺寸裁切）或默认纯色 */
@@ -619,8 +699,13 @@ private fun cropToScreen(src: Bitmap, sw: Int, sh: Int, mode: ThemePrefs.BgCrop)
 }
 
 private fun homeTabOf(name: String): Tab = when (name) {
-    "schedule" -> Tab.SCHEDULE
-    "pickup" -> Tab.PICKUP
-    "bus" -> Tab.BUS
+    // "edu" 不指定段：用户点首页学业卡进来时，默认落在课表段（v5.9 的默认段）
+    "edu" -> { EduNav.pendingSegment = null; Tab.EDU }
+    // 旧小部件的 "schedule" 深链还能用：课表已经是学业页的第一段
+    "schedule" -> { EduNav.pendingSegment = EduNav.SEG_SCHEDULE; Tab.EDU }
+    // 旧小部件的 "bus"/"pickup" 深链继续有效：都落到日常页，并指定进入时先显示哪一段
+    "bus" -> { DailyNav.pendingSegment = DailyNav.SEG_BUS; Tab.DAILY }
+    "pickup" -> { DailyNav.pendingSegment = DailyNav.SEG_PICKUP; Tab.DAILY }
+    "daily" -> { DailyNav.pendingSegment = null; Tab.DAILY }
     else -> Tab.SETTINGS
 }
