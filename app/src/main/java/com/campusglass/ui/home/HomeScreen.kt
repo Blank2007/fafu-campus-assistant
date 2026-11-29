@@ -5,6 +5,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import com.campusglass.ui.motion.LocalBottomBarInset
 import com.campusglass.ui.motion.pressable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -165,7 +166,11 @@ fun HomeScreen(onGoto: (String) -> Unit) {
             Column(
                 Modifier
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 24.dp, vertical = 16.dp),
+                    // v6.1：底部留出悬浮玻璃底栏的高度，否则滚到最底下最后一张卡被玻璃条盖住
+                    .padding(
+                        start = 24.dp, end = 24.dp, top = 16.dp,
+                        bottom = 16.dp + LocalBottomBarInset.current,
+                    ),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {

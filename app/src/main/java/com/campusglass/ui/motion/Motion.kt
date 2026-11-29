@@ -185,6 +185,19 @@ fun buildMotionSpec(
  */
 val LocalTabActive = androidx.compose.runtime.compositionLocalOf { true }
 
+/**
+ * 悬浮玻璃底栏实际遮住的高度（v6.1）。
+ *
+ * 底栏是悬浮在内容之上的玻璃条，内容必须能滑到它下面，玻璃背后才有东西可透（见 MainActivity 里
+ * 对 Scaffold body 只吃顶部 inset 的说明）。代价是 Scaffold 不再替内容留出底部空间 ——
+ * 列表滚到最底下时，最后一项会正好藏在玻璃条后面。
+ *
+ * 所以页面里凡是可滚动容器（LazyColumn 的 contentPadding、Column 的 verticalScroll padding），
+ * 底部留白都要写成 `16.dp + LocalBottomBarInset.current`，别写死数字：
+ * 底栏高度跟着导航栏手势条、字体缩放、动效设置一起变，硬编码迟早对不上。
+ */
+val LocalBottomBarInset = androidx.compose.runtime.compositionLocalOf { androidx.compose.ui.unit.Dp(0f) }
+
 /** 默认令牌（无 Provider 时的兜底，等价于「标准」档） */
 val DefaultMotionSpec: MotionSpec = buildMotionSpec()
 

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import com.campusglass.ui.motion.LocalBottomBarInset
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -290,7 +291,10 @@ private fun ExamList(snapshot: EduSnapshot) {
         return
     }
     LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(
+                            start = 16.dp, end = 16.dp, top = 4.dp,
+                            bottom = 16.dp + LocalBottomBarInset.current,
+                        ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (upcoming.isNotEmpty()) {
@@ -362,7 +366,10 @@ private fun GradeList(snapshot: EduSnapshot) {
         return
     }
     LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(
+                            start = 16.dp, end = 16.dp, top = 4.dp,
+                            bottom = 16.dp + LocalBottomBarInset.current,
+                        ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
@@ -450,7 +457,10 @@ private fun PracticeList(list: List<PracticeCourse>) {
         return
     }
     LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(
+                            start = 16.dp, end = 16.dp, top = 4.dp,
+                            bottom = 16.dp + LocalBottomBarInset.current,
+                        ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
@@ -493,7 +503,10 @@ private fun AdjustList(list: List<AdjustRecord>) {
         return
     }
     LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(
+                            start = 16.dp, end = 16.dp, top = 4.dp,
+                            bottom = 16.dp + LocalBottomBarInset.current,
+                        ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {

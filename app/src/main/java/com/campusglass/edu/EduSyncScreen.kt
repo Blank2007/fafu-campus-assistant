@@ -295,6 +295,10 @@ private fun SyncBody(onSynced: (EduSnapshot) -> Unit) {
                 onValueChange = { password = it },
                 label = { Text("密码") },
                 singleLine = true,
+                // 必须声明成 Password 类型：Compose 会把它翻译成 EditorInfo 的
+                // TYPE_TEXT_VARIATION_PASSWORD，系统（MIUI/OriginOS/鸿蒙等）的安全键盘
+                // 只认这个 inputType —— 不写的话弹出的是普通输入法，还可能带联想/词库记忆。
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth(),
             )

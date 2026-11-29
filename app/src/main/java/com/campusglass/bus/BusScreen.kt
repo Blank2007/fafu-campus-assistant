@@ -2,6 +2,7 @@ package com.campusglass.bus
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import com.campusglass.ui.motion.LocalBottomBarInset
 import com.campusglass.ui.motion.pressable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -108,7 +109,10 @@ fun BusScreen(showHeader: Boolean = true) {
 
         LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 32.dp),
+            contentPadding = PaddingValues(
+                        start = 16.dp, end = 16.dp, top = 12.dp,
+                        bottom = 16.dp + LocalBottomBarInset.current,
+                    ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             scenes.forEach { sceneId ->
@@ -340,7 +344,10 @@ private fun RouteDetailPage(route: BusRoute, now: LocalTime, onClose: () -> Unit
 
                 LazyColumn(
                     Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
+                    contentPadding = PaddingValues(
+                        start = 16.dp, end = 16.dp,
+                        bottom = 16.dp + LocalBottomBarInset.current,
+                    ),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     item {

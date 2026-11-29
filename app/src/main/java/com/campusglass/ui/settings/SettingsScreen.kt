@@ -68,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import com.campusglass.ui.motion.LocalBottomBarInset
 import com.campusglass.ui.motion.pressable
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
@@ -109,6 +110,7 @@ private val credits = listOf(
 )
 
 private val changelog = listOf(
+    "v6.1 · 2026-11-30" to "滚动到底不再被底栏挡住 + 教务密码拉起系统安全键盘：① 底部留白改成「量出来的」——底栏把自己的实际高度（含手机底部手势条）报给页面，各页面滚到底的最后一行都完整露在玻璃条上方（v6.0 为了让内容从玻璃下面穿过去去掉了预留高度，结果设置页的致谢永远被压住，这版补上）；② 登录教务时的密码框声明了密码输入类型，点上去由系统接管输入（小米/华为/vivo 的安全键盘只认这个标志位，之前弹出来的是普通文本键盘）；③ 版号 6.0 → 6.1，其余功能与 v6.0 相同",
     "v6.0 · 2026-11-30" to "改名「农小助」+ 换成真正的正式签名 + 新增学业页 + 底栏液态玻璃返工 + 切页面不再卡：① 应用改名「农小助」（包名不变，仍是 com.campusglass），桌面图标下的名字终于能显示全；② APK 签名从「复用 debug 密钥」换成专门生成的正式密钥（RSA 4096、有效期 30 年），所以这一版必须卸载旧版再装（Android 不允许签名不同的包覆盖安装），卸载会清空本机课表等数据——这是补上技术债 A-1 的代价，之后就能正常覆盖升级；App 内自动更新的 Ed25519 验签密钥没动，以后仍可一键更新；③ 新增「学业」页：一次登录教务，同步考试安排（含考场座位与倒计时）、成绩与绩点（加权绩点/已修学分，等级制成绩也计学分）、实践课（军训等没有固定节次的课）、调停补课通知，全部离线可看；验证码放大显示，账号密码默认不保存；④ 课表并进「学业」成为第一个分段，底栏改成 首页/学业/日常/设置 四项，页面状态切走再回来还在；⑤ 首页学业卡按当前时间智能显示「下一节课」（含还有多久上课）和「最近考试」，每 30 秒自己走表；⑥ 删掉不稳定的快递查询，改成淘宝/菜鸟/拼多多取件身份码直达；公交与取件合成「日常」模块；⑦ 液态玻璃返工：内容区不再给底栏预留高度，滚动内容真的从玻璃下面穿过去（旧版是假玻璃，背后永远纯色）；选中胶囊加大到 50dp 并加深，按住时再放大 12%；⑧ 切页面卡顿根治：页面切过一次就常驻内存，不再每次重建（99 分位帧时 113ms→26ms，慢帧 22%→1.7%），看不见的页面也不再抢返回键；⑨ 整体动效放慢一档（切页 440ms、弹簧更软），「减少动效」仍可压回 110ms 级别",
     "v5.8.nmyx · 2026-11-23" to "教务课表导入修对了：① 默认作息换成学校官方那张表——45 分钟一节、一天 12 节（旧版是按 40 分钟估的 11 节，且漏了第 2、3 节之间 09:35-09:55 的课间），老用户若没自己改过作息会自动换新；② 上课时段不再错位——旧解析器按表头列号猜星期、按行序猜节次，而正方课表页大量用 rowspan/colspan 合并单元格、列号与星期对不上，现改为以「周四第1,2节{第7-8周}」这一行为锚解析，实测本校课表 41 时段 / 8 门课全对（旧版错报成 60 / 25）；③ 验证码按整数倍放大显示、保留原色不二值化（二值化会把 6 看成 J、k 看成 x），输入框也不再吞掉符号；④ 登录失败原因会显示在按钮下方（旧版换验证码时把提示一起清空了），并修掉金山学院地址少一个斜杠的拼接 bug。",
     "v5.7.nmyx · 2026-11-20" to "从教务系统导入课表：① 课表页新增「从教务系统导入课表」入口，登录教务（默认金山学院，可切校本部）就能整份拉下本学期课表，落库前先给你看前几条核对星期与节次；② 两条登录路——「网页登录」在 App 内开教务网页自己登录后一键抓当前页（App 不接触密码，验证码在网页输），「账号登录」直接填学号密码+验证码，勾「记住账号」用 Android Keystore 加密存储；③ 兼容旧版正方四行组与新版花括号两种课表格式，支持单双周与按周列表；④ 落库规则与分享码导入一致：合并去重、替换先备份；⑤ 新增 ZfsoftClient/ZfsoftParser/ZfCredentials 三个纯 Kotlin 模块与 14 条单测，总单测 78 → 92",
@@ -235,6 +237,9 @@ fun SettingsScreen() {
         Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
+        // v6.1：底栏是悬浮玻璃条，内容会从它下面滑过 —— 底部必须自己留出它的高度，
+        // 否则最后一张卡（关于/致谢）永远藏在玻璃后面。
+        contentPadding = PaddingValues(bottom = 16.dp + LocalBottomBarInset.current),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { ScreenHeader("设置") }
@@ -1051,7 +1056,10 @@ fun ChangelogPage(onClose: () -> Unit) {
                 HorizontalDivider()
                 LazyColumn(
                     Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
+                    contentPadding = PaddingValues(
+                        start = 16.dp, end = 16.dp, top = 12.dp,
+                        bottom = 16.dp + LocalBottomBarInset.current,
+                    ),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(changelog) { (ver, desc) ->

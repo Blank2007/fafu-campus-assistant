@@ -82,6 +82,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.foundation.border
@@ -96,6 +97,7 @@ import com.campusglass.ui.glass.glassBackground
 import com.campusglass.ui.glass.rememberGlassState
 import com.campusglass.ui.home.HomeScreen
 import com.campusglass.ui.motion.LocalMotion
+import com.campusglass.ui.motion.LocalBottomBarInset
 import com.campusglass.ui.motion.LocalTabActive
 import com.campusglass.ui.motion.dur
 import com.campusglass.ui.motion.MotionPrefs
@@ -257,6 +259,10 @@ fun CampusGlassApp() {
                 controller.isAppearanceLightStatusBars = !dark
                 controller.isAppearanceLightNavigationBars = !dark
             }
+            // v6.1：底栏实际占多高（含导航栏 inset），量出来传给各页面做底部留白。
+            // 页面滚到最底下时最后一项不能藏在玻璃条后面。
+            var barHeightPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+            val barInset = with(LocalDensity.current) { barHeightPx.toDp() }
             Scaffold(
                 containerColor = Color.Transparent,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -265,7 +271,8 @@ fun CampusGlassApp() {
                             Modifier
                                 .fillMaxWidth()
                                 .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-                                .padding(start = 18.dp, end = 18.dp, bottom = 10.dp),
+                                .padding(start = 18.dp, end = 18.dp, bottom = 10.dp)
+                                .onSizeChanged { barHeightPx = it.height },
                             contentAlignment = Alignment.BottomCenter,
                         ) {
                             // v5.6：液态玻璃底栏（Kyant0/AndroidLiquidGlass，酷安同款）
@@ -507,7 +514,7 @@ fun CampusGlassApp() {
                                     animationSpec = tabSpec,
                                     label = "tabPage",
                                 )
-                                TabBackScope(active = active) {
+                                TabBackScope(active = active, barInset = barInset) {
                                     Box(
                                         Modifier
                                             .fillMaxSize()
@@ -550,7 +557,11 @@ fun CampusGlassApp() {
  * 所以非活跃页拿一个自己的空 dispatcher —— 注册照常成功，但永远没人触发。
  */
 @Composable
-private fun TabBackScope(active: Boolean, content: @Composable () -> Unit) {
+private fun TabBackScope(
+    active: Boolean,
+    barInset: androidx.compose.ui.unit.Dp,
+    content: @Composable () -> Unit,
+) {
     val real = LocalOnBackPressedDispatcherOwner.current
     val dummy = remember(real) { DummyBackOwner(real?.lifecycle) }
     CompositionLocalProvider(
@@ -558,6 +569,8 @@ private fun TabBackScope(active: Boolean, content: @Composable () -> Unit) {
         // 也给隐藏页一个空 dispatcher —— 万一哪里漏了判断，注册进去的 BackHandler 也不会被触发。
         LocalOnBackPressedDispatcherOwner provides (if (active) real ?: dummy else dummy),
         LocalTabActive provides active,
+        // v6.1：把底栏遮挡高度带进每个页面，页面底部留白用它，滚到底不会被玻璃条盖住。
+        LocalBottomBarInset provides barInset,
         content = content,
     )
 }
