@@ -40,7 +40,9 @@ object ZfsoftParser {
     private const val MAX_PERIOD = 24
 
     /** 周次文本特征：用于判断单元格里哪一行是周次 */
-    private val weekRe = Regex("""[0-9]{1,2}\s*[-~－—,，、]\s*[0-9]{1,2}\s*周|[0-9]{1,2}\s*周""")
+    private val weekRe = Regex(
+        """[0-9]{1,2}\s*[-~－—,，、]\s*[0-9]{1,2}\s*周|[0-9]{1,2}\s*周|第\s*[0-9]{1,2}\s*[-~－—,，、]\s*[0-9]{1,2}(?!\s*节)""",
+    )
 
     /** 新版正方的花括号格式 */
     private val braceRe = Regex("""\{([^}]*)\}""")
@@ -50,6 +52,12 @@ object ZfsoftParser {
 
     /** 上课时间行：「周四第1,2节」「周六第3,4,5节」（本校旧版每门课的第 2 行） */
     private val timeLineRe = Regex("""周([一二三四五六日天])\s*第\s*([0-9,，、\-~－—\s]{1,20}?)节""")
+
+    /** 带属性的单元格：group1 = 属性串，group2 = 内容（用来读 rowspan/colspan） */
+    private val cellFullRe = Regex("(?is)<t[dh]([^>]*)>(.*?)</t[dh]>")
+
+    /** 整张表 */
+    private val tableRe = Regex("(?is)<table[^>]*>(.*?)</table>")
 
     /** 调课信息的日期行：「2026年12月13日(08:00-09:30)」 */
     private val examDateRe = Regex("""^[0-9]{4}\s*年""")
@@ -83,11 +91,194 @@ object ZfsoftParser {
         // 主路径：格子里自带「周X第a,b节{周次}」，比按列号猜可靠得多
         val cells = rows.flatMap { row -> cellRe.findAll(row).map { rowText(it.groupValues[1]) } }
         val anchored = cells.flatMap { parseAnchored(it) }
-        val fromAnchor = finish(anchored)
-        if (fromAnchor.isNotEmpty()) return ParseResult(fromAnchor, warnings)
+
+        // 补充路径（v6.4）：有些课格子里**没有**「周X第a,b节」这一行，只写周次，比如体育：
+        //     体育1（乒乓球） / {第3-19周|2节/周} / 朱有源 / 砺志田径场
+        // 星期和节次只能从格子所在的列/行推出来。旧版只在主路径整页解析为空时才走按列推算，
+        // 结果这种课在有其它正常课的页面里被静默丢掉（2026-12 同学反馈「缺少体育课信息」就是这个）。
+        val byPosition = gridCourses(html)
+
+        val merged = finish(anchored + byPosition)
+        if (merged.isNotEmpty()) return ParseResult(merged, warnings)
 
         // 兜底路径：按表头列位置推算星期 + 按行序推算节次（老逻辑，保留给结构和本校不同的正方版本）
         return parseByGrid(rows, warnings)
+    }
+
+    /**
+     * 按格子位置补抓「没有上课时间行」的课。
+     *
+     * 做法：把含「星期一」表头的那张表按 rowspan/colspan 展开成网格，列 → 星期、行 → 节次，
+     * 然后对每个格子里的「没有上课时间行」的段落做位置解析（有时间的段落主路径已处理，不能重复算）。
+     * 只认表头表，避免把课表页下面的「调停补课 / 实践课」附表当成课程。
+     *
+     * 判定刻意保守在「表头能认出星期」这一条上，其余全部走宽松路线：节次没有就按行号推、
+     * 格子文字行序不认识就按「带周次的行」定位课名。判定写死会让整门课静默消失，比多报更糟。
+     */
+    private fun gridCourses(html: String): List<Course> {
+        val tables = tableRe.findAll(html).map { it.groupValues[1] }.toList()
+        val sources = if (tables.isEmpty()) listOf(html) else tables
+        val out = mutableListOf<Course>()
+        sources.forEach { tableHtml ->
+            val rows = rowRe.findAll(tableHtml).map { it.groupValues[1] }.toList()
+            if (rows.isEmpty()) return@forEach
+            val occupied = HashMap<Long, String>()
+            // 起点格子的 rowspan：一门课跨几节课，末尾节次要靠它算出来（体育格只写「2节/周」）
+            val rowSpans = HashMap<Long, Int>()
+            var maxCol = 0
+            rows.forEachIndexed { r, rowHtml ->
+                var c = 0
+                cellFullRe.findAll(rowHtml).forEach { m ->
+                    while (occupied.containsKey(r * 1000L + c)) c++
+                    val rs = attrInt(m.groupValues[1], "rowspan")
+                    val cs = attrInt(m.groupValues[1], "colspan")
+                    rowSpans[r * 1000L + c] = rs
+                    val text = rowText(m.groupValues[2])
+                    for (dr in 0 until rs) {
+                        for (dc in 0 until cs) occupied[(r + dr) * 1000L + (c + dc)] = text
+                    }
+                    c += cs
+                    if (c > maxCol) maxCol = c
+                }
+            }
+            val headerRow = rows.indices.firstOrNull { r ->
+                (0..maxCol).any { c -> weekdayOfText(occupied[r * 1000L + c].orEmpty()) > 0 }
+            } ?: return@forEach
+            val weekdayAt = mutableMapOf<Int, Int>()
+            for (c in 0..maxCol) {
+                val w = weekdayOfText(occupied[headerRow * 1000L + c].orEmpty())
+                if (w > 0) weekdayAt[c] = w
+            }
+            if (weekdayAt.isEmpty()) return@forEach
+            val firstWeekdayCol = weekdayAt.keys.min()
+
+            // 有的课表把节次写在行里（「第1节」），有的压根不写、只能按行号推。
+            // 先看整表有没有节次文字，没有就退化成「表头后第 n 行 = 第 n 节」。
+            val hasPeriodText = (headerRow + 1 until rows.size).any { r ->
+                (0 until firstWeekdayCol).any { c ->
+                    periodLeadRe.containsMatchIn(occupied[r * 1000L + c].orEmpty())
+                }
+            }
+
+            for (r in headerRow + 1 until rows.size) {
+                var sp = 0
+                var ep = 0
+                for (c in 0 until firstWeekdayCol) {
+                    periodLeadRe.find(occupied[r * 1000L + c].orEmpty())?.let { m ->
+                        val a = m.groupValues[1].toIntOrNull() ?: 0
+                        val b = m.groupValues[2].toIntOrNull() ?: a
+                        if (a in 1 until MAX_PERIOD && b >= a && b <= MAX_PERIOD) {
+                            sp = a
+                            ep = b
+                        }
+                    }
+                }
+                if (sp <= 0) {
+                    if (!hasPeriodText) sp = (r - headerRow).coerceIn(1, MAX_PERIOD - 1).also { ep = it }
+                    if (sp <= 0) continue
+                }
+                weekdayAt.forEach { (c, w) ->
+                    // 只处理起点格子，被上面跨行盖住的位置跳过（否则一门课会被算成两条）
+                    val span = rowSpans[r * 1000L + c] ?: return@forEach
+                    val text = occupied[r * 1000L + c].orEmpty()
+                    if (text.isBlank()) return@forEach
+                    // 跨 n 行 = 连上 n 节（体育格没有时间行，只能这样推末尾节次）
+                    val cellEnd = if (span > 1) (sp + span - 1).coerceAtMost(MAX_PERIOD - 1) else ep
+                    // 只给「没有上课时间行」的段落做位置解析：有时间的段落主路径已经出过结果，
+                    // 同一格里两种混排时也不会重复（v6.4：以前是整格有时间就跳过，混排格会丢课）
+                    looseBlocks(text).forEach { block ->
+                        out += parsePositionCell(block, w, sp, cellEnd)
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /**
+     * 把一个格子切成「不含上课时间行」的段落。
+     *
+     * 一格塞多门课很常见（本校周四 1-2 节那格就有 3 门）。带「周X第a,b节」的行本身是课程的锚点，
+     * 主路径靠它出结果；这些行之外的连续文字（课名/周次/教师/地点）就落在段落里，
+     * 由位置解析补出来。这样同一格里「有时间行的课」和「没有时间行的课」混排也不会漏。
+     */
+    private fun looseBlocks(text: String): List<String> {
+        val blocks = mutableListOf<String>()
+        val cur = mutableListOf<String>()
+        text.lines().map { it.trim() }.filter { it.isNotBlank() }.forEach { line ->
+            if (timeLineRe.containsMatchIn(line)) {
+                if (cur.isNotEmpty()) {
+                    blocks += cur.joinToString("\n")
+                    cur.clear()
+                }
+            } else {
+                cur += line
+            }
+        }
+        if (cur.isNotEmpty()) blocks += cur.joinToString("\n")
+        // 段落里必须有周次才有意义，否则只是上一门课的教师/地点残留
+        return blocks.filter { weekRe.containsMatchIn(it) }
+    }
+
+    /**
+     * 一段没有上课时间行的文字 → 一门课（星期/节次由格子位置给出）。
+     *
+     * 判定尽量宽松（v6.4）：不假设「第一行一定是课名」——先找带周次的那行，它前面第一个
+     * 有意义的行才是课名；只有「课名 + 周次」两行也认；教师/地点谁前谁后都能认。
+     * 之所以要放宽：各校 / 各学期正方导出的格子行序并不统一，写死「课名在第 1 行、教师在第 3 行」
+     * 一旦碰到体育这种「课名 / 周次 / 教师 / 地点」就整门课消失。
+     */
+    private fun parsePositionCell(text: String, weekday: Int, sp: Int, ep: Int): List<Course> {
+        val lines = text.lines().map { it.trim() }.filter { it.isNotBlank() }
+        if (lines.isEmpty()) return emptyList()
+        val weekIdx = lines.indices.firstOrNull { weekRe.containsMatchIn(lines[it]) } ?: return emptyList()
+        val weekLine = lines[weekIdx]
+        val weeks = parseWeeks(weekLine)
+        if (weeks.isEmpty()) return emptyList()
+        val braceLocation = braceRe.find(weekLine)?.groupValues?.get(1)
+            ?.split("|")?.getOrNull(2)?.trim().orEmpty()
+        val after = (weekIdx + 1 until lines.size).map { lines[it] }
+            .filter { !isMetaLine(it) && it != weekLine }
+        // 行序有两种：老版「课名 / 教师 / 周次 / 地点」，新版（体育常见）「课名 / 周次 / 教师 / 地点」。
+        // 判据只有一条：周次行后面还剩几行。剩 2 行及以上说明教师、地点都在周次之后，课名就紧挨在周次前面；
+        // 只剩 1 行说明教师写在周次前面（老格式），课名是这段的第一行。
+        // 这样写是因为「第一行一定是课名」在混排格子里会错——上一门课的教师/地点行会排在前面。
+        val teacher: String
+        val location: String
+        val name: String
+        if (after.size >= 2) {
+            name = lines.take(weekIdx).lastOrNull { !isMetaLine(it) } ?: return emptyList()
+            teacher = after[0]
+            location = after[1]
+        } else {
+            name = lines.take(weekIdx).firstOrNull { !isMetaLine(it) } ?: return emptyList()
+            val before = lines.take(weekIdx).filter { it != name && !isMetaLine(it) }
+            teacher = before.firstOrNull().orEmpty()
+            location = after.firstOrNull() ?: braceLocation
+        }
+        return listOf(newCourse(name, teacher, location, weekday, sp, ep, weeks))
+    }
+
+    /** rowspan/colspan 取整数，缺省 1，并夹到合理范围（防止教务写出 9999 把网格撑爆） */
+    private fun attrInt(attrs: String, name: String): Int {
+        val raw = Regex("(?i)\\b" + name + "\\s*=\\s*[\"']?(\\d+)")
+            .find(attrs)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+        return raw.coerceIn(1, if (name == "rowspan") 40 else 16)
+    }
+
+    /** 表头文字 → 星期（1..7），认「星期一」和「周一」两种写法 */
+    private fun weekdayOfText(cell: String): Int {
+        val t = cell.replace(Regex("\\s+"), "")
+        return when {
+            t.contains("星期一") || t.contains("周一") -> 1
+            t.contains("星期二") || t.contains("周二") -> 2
+            t.contains("星期三") || t.contains("周三") -> 3
+            t.contains("星期四") || t.contains("周四") -> 4
+            t.contains("星期五") || t.contains("周五") -> 5
+            t.contains("星期六") || t.contains("周六") -> 6
+            t.contains("星期日") || t.contains("星期天") || t.contains("周日") -> 7
+            else -> 0
+        }
     }
 
     /** 主路径：从一个单元格文本里，按「上课时间行」为锚点切出一门门课 */
@@ -195,11 +386,23 @@ object ZfsoftParser {
         return ParseResult(valid, warnings)
     }
 
-    /** 去重、截断、丢掉明显无效的条目 */
+    /**
+     * 去重、截断、丢掉明显无效的条目。
+     *
+     * 去重键必须带上教师和地点（v6.4 修）：同学反馈过「课表抓取不完整」，核对时发现旧键只到
+     * 「课名+星期+节次+周次」，同名同节次同周次但**不同教室/不同老师**的两条课（教务排课里
+     * 确实会有，比如同一门课分两个教学班落在同一时间格）会被当成重复合并成一条，等于悄悄
+     * 少抓一门。加上教师和地点之后只有真正完全一样的条目才会合并。
+     */
     private fun finish(courses: List<Course>): List<Course> = courses
         .filter { it.name.isNotBlank() && it.weeks.isNotEmpty() && it.weekday in 1..7 }
-        .map { it.copy(name = it.name.take(30)) }
-        .distinctBy { it.name to it.weekday to it.startPeriod to it.endPeriod to it.weeks.toString() }
+        .map { it.copy(name = it.name.take(60)) }
+        .distinctBy {
+            listOf(
+                it.name, it.weekday, it.startPeriod, it.endPeriod,
+                it.weeks.toString(), it.teacher, it.location,
+            )
+        }
 
     /** 单元格文本 → 课程列表（新版花括号格式 / 旧版 4 行组） */
     private fun parseCell(text: String, weekday: Int, pStart: Int, pEnd: Int): List<Course> {

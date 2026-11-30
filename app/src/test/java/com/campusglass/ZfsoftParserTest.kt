@@ -169,4 +169,107 @@ class ZfsoftParserTest {
         assertTrue(!ZfsoftParser.isErrorPage(header))
         assertTrue(!ZfsoftParser.isErrorPage(""))
     }
+
+    // ---------------- v6.4：同学反馈「课表抓取不完整」核对出来的去重键问题 ----------------
+
+    @Test
+    fun parse_keepsSameSlotCoursesWithDifferentLocation() {
+        // 同一门课、同一星期同一节次同一周次，但教室不同（教务里同一门课分教学班排在同一时间格）。
+        // 旧去重键不含教师/地点 → 会被合并成一条，等于少抓一门。
+        val html = "<table>" + header +
+            "<tr><td>第1,2节</td>" +
+            "<td>大学英语<br>周一第1,2节{第1-16周}<br>王五<br>教1-101</td>" +
+            "<td>大学英语<br>周一第1,2节{第1-16周}<br>赵六<br>教1-102</td>" +
+            "<td></td><td></td><td></td><td></td><td></td></tr>" +
+            "</table>"
+        val res = ZfsoftParser.parse(html)
+        assertEquals(2, res.courses.size)
+        assertEquals(setOf("教1-101", "教1-102"), res.courses.map { it.location }.toSet())
+        assertEquals(1, res.courseNames)
+    }
+
+    @Test
+    fun parse_doesNotTruncateLongCourseName() {
+        // 新版选课系统里的课名可能超过 30 个字（带方向、带模块说明），旧代码 take(30) 会截断。
+        val longName = "面向对象程序设计（人工智能实验班方向）课程设计与综合实践模块实验课"
+        assertTrue("样本本身要超过 30 字才能测出截断", longName.length > 30)
+        val html = "<table>" + header +
+            "<tr><td>第1,2节</td>" +
+            "<td>" + longName + "<br>周一第1,2节{第1-16周}<br>刘七<br>信工楼301</td>" +
+            "<td></td><td></td><td></td><td></td><td></td><td></td></tr>" +
+            "</table>"
+        val res = ZfsoftParser.parse(html)
+        assertEquals(longName, res.courses.first().name)
+    }
+
+    // ---------------- v6.4：课程判定不能写太死 ----------------
+
+    @Test
+    fun parse_mixedCellKeepsCourseWithoutTimeLine() {
+        // 同一格里既有带时间行的课，也有只写周次的课：两门都要出来（旧版整格有时间行就跳过，会丢一门）
+        val html = "<table id=\"Table1\">" + header +
+            "<tr><td>第1节</td>" +
+            "<td>高等数学<br>周一第1节{第1-16周}<br>张三<br>教1-101<br><br>体育2<br>{第17-17周}<br>李四<br>操场</td>" +
+            "<td></td><td></td><td></td><td></td><td></td><td></td></tr>" +
+            "</table>"
+        val res = ZfsoftParser.parse(html)
+        assertEquals(res.courses.joinToString(), 2, res.courses.size)
+        val math = res.courses.first { it.name == "高等数学" }
+        assertEquals("张三", math.teacher)
+        assertEquals((1..16).toSet(), math.weeks)
+        val pe = res.courses.first { it.name == "体育2" }
+        assertEquals("李四", pe.teacher)
+        assertEquals("操场", pe.location)
+        assertEquals(1, pe.weekday)
+        assertEquals(setOf(17), pe.weeks)
+    }
+
+    @Test
+    fun parse_courseNameNeedNotBeFirstLine() {
+        // 格子第一行是调课编号之类的残留，课名在它后面
+        val html = "<table id=\"Table1\">" + header +
+            "<tr><td>第1节</td>" +
+            "<td>（调0190）<br>体育1<br>{第3-19周}<br>朱有源<br>砺志田径场</td>" +
+            "<td></td><td></td><td></td><td></td><td></td><td></td></tr>" +
+            "</table>"
+        val res = ZfsoftParser.parse(html)
+        assertEquals(1, res.courses.size)
+        val c = res.courses.first()
+        assertEquals("体育1", c.name)
+        assertEquals("朱有源", c.teacher)
+        assertEquals("砺志田径场", c.location)
+        assertEquals((3..19).toSet(), c.weeks)
+    }
+
+    @Test
+    fun parse_weekLineWithoutZhouChar() {
+        // 有的导出连「周」字都省了，只写「第3-19」
+        val html = "<table id=\"Table1\">" + header +
+            "<tr><td>第1节</td>" +
+            "<td>体育1<br>第3-19<br>朱有源<br>砺志田径场</td>" +
+            "<td></td><td></td><td></td><td></td><td></td><td></td></tr>" +
+            "</table>"
+        val res = ZfsoftParser.parse(html)
+        assertEquals(1, res.courses.size)
+        assertEquals((3..19).toSet(), res.courses.first().weeks)
+    }
+
+    @Test
+    fun parse_periodsFromRowIndexWhenTableHasNoPeriodText() {
+        // 表格里完全没有「第N节」文字时，按「表头后第 n 行 = 第 n 节」推（宁可推出来也别整页丢掉）
+        val html = "<table id=\"Table1\">" + header +
+            "<tr><td></td><td>微观经济学<br>{第1-16周}<br>王五<br>教2-201</td>" +
+            "<td></td><td></td><td></td><td></td><td></td><td></td></tr>" +
+            "<tr><td></td><td></td><td>概率论<br>{第2-8周}<br>赵六<br>教2-202</td>" +
+            "<td></td><td></td><td></td><td></td><td></td></tr>" +
+            "</table>"
+        val res = ZfsoftParser.parse(html)
+        assertEquals(2, res.courses.size)
+        val econ = res.courses.first { it.name == "微观经济学" }
+        assertEquals(1, econ.weekday)
+        assertEquals(1, econ.startPeriod)
+        val prob = res.courses.first { it.name == "概率论" }
+        assertEquals(2, prob.weekday)
+        assertEquals(2, prob.startPeriod)
+    }
 }
