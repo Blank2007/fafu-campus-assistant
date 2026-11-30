@@ -2,6 +2,7 @@ package com.campusglass
 
 import com.campusglass.update.compareVersion
 import com.campusglass.update.plainNotes
+import com.campusglass.update.releasePageUrl
 import com.campusglass.update.verParts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -124,4 +125,53 @@ class UpdateVersionTest {
         assertEquals(emptyList<Int>(), verParts("abc"))
         assertTrue(cmp("v4.18", "4.17") > 0)   // 前缀 v 在调用方剥离，这里兜底不影响
     }
+    /**
+     * v6.5：「浏览器下载」必须落到具体版本页，不能是 /releases 列表页。
+     *
+     * 回归点：tag 名在 GitHub 上带 v（v6.5），而 API 的 tag_name 已去掉 v（6.5），
+     * 拼接时漏补或补两次都会得到一个 404 页面。
+     */
+    @Test
+    fun releasePageUrl_pointsAtThatVersion() {
+        assertEquals(
+            "https://github.com/Blank2007/fafu-campus-assistant/releases/tag/v6.5",
+            releasePageUrl("6.5"),
+        )
+        // 万一上游又带上了 v，也不能拼成 vv6.5
+        assertEquals(
+            "https://github.com/Blank2007/fafu-campus-assistant/releases/tag/v6.5",
+            releasePageUrl("v6.5"),
+        )
+        assertEquals(
+            "https://github.com/Blank2007/fafu-campus-assistant/releases/tag/v5.5.nmyx",
+            releasePageUrl("5.5.nmyx"),
+        )
+    }
+
+    @Test
+    fun releasePageUrl_fallsBackToLatestInsteadOfTheList() {
+        val latest = "https://github.com/Blank2007/fafu-campus-assistant/releases/latest"
+        assertEquals(latest, releasePageUrl(null))
+        assertEquals(latest, releasePageUrl(""))
+        assertEquals(latest, releasePageUrl("   "))
+        // 净化后什么都不剩 → 也走 latest
+        assertEquals(latest, releasePageUrl("//../"))
+        // 任何情况下都不允许拼出所有版本列表页
+        assertTrue(!releasePageUrl(null).endsWith("/releases"))
+        assertTrue(!releasePageUrl("6.5").endsWith("/releases"))
+    }
+
+    @Test
+    fun releasePageUrl_sanitizesTagForUrl() {
+        // 与下载地址同级别的白名单：只留字母数字 . _ -，且最多 32 字符
+        // （"6.5?x=1#frag" 里的 ? = # 会被剔除，剩下 6.5x1frag）
+        assertEquals(
+            "https://github.com/Blank2007/fafu-campus-assistant/releases/tag/v6.5x1frag",
+            releasePageUrl("6.5?x=1#frag"),
+        )
+        assertTrue(releasePageUrl("../../etc/passwd").startsWith(
+            "https://github.com/Blank2007/fafu-campus-assistant/releases/tag/v"))
+        assertTrue(releasePageUrl("1".repeat(80)).length < 140)
+    }
 }
+

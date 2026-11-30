@@ -144,6 +144,33 @@ internal fun plainNotes(md: String): String {
 /** SET-4：把版本串拆成数字段，用于比较（兼容 3.2 / v3.2.0 / 3.2.zilyf） */
 internal fun verParts(s: String): List<Int> = s.split(Regex("[^0-9]+")).mapNotNull { it.toIntOrNull() }
 
+/** 仓库地址（网页）。检查更新只走 API，网页地址只给「浏览器下载」用 */
+internal const val REPO_WEB = "https://github.com/Blank2007/fafu-campus-assistant"
+
+/**
+ * v6.5：「浏览器下载」要落到**具体某一版**的发布页，而不是 /releases 那个所有版本的列表页。
+ *
+ * 用户实测：点了「浏览器下载」打开的是 Releases 列表（一长串历史版本，还得自己找最新那条），
+ * 期望的是直接看到这一版的说明与两个资产。
+ *
+ * - 有版本号 → 该版本的 tag 页 /releases/tag/v<tag>（GitHub 的 tag 名带 v，而 API 回来的
+ *   tag_name 已去掉 v，这里补回去）
+ * - 没有版本号（检查失败 / 限流 / 已是最新版）→ /releases/latest，GitHub 会 302 到最新那版，
+ *   依然不是列表页
+ *
+ * tag 会做与下载地址同级别的白名单净化（防注入、限长）。
+ */
+fun releasePageUrl(tag: String?): String {
+    val t = tag?.trim()
+        ?.removePrefix("v")?.removePrefix("V")
+        ?.replace(Regex("[^A-Za-z0-9._-]"), "")
+        ?.take(32)
+        // 净化后可能只剩 ".." 之类（输入是 "../.."），那不是一个版本号，退回 latest
+        ?.takeIf { raw -> raw.any { it.isLetterOrDigit() } }
+        .orEmpty()
+    return if (t.isEmpty()) "$REPO_WEB/releases/latest" else "$REPO_WEB/releases/tag/v$t"
+}
+
 /** 版本比较：a > b 返回正数 */
 fun compareVersion(a: List<Int>, b: List<Int>): Int =
     (0 until maxOf(a.size, b.size)).fold(0) { acc, i ->
