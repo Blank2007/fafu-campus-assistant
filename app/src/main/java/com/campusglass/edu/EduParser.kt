@@ -3,10 +3,13 @@ package com.campusglass.edu
 /**
  * 教务数据的 HTML 解析（v5.7 新增）。
  *
- * 对应三个页面（2026-11 用真账号实测结构，改动前请重新抓一份比对）：
+ * 对应四个页面（2026-11 用真账号实测结构，改动前请重新抓一份比对）：
  *   - xskscx.aspx       学生考试查询：table#DataGrid1，8 列
  *   - xscjcx_dq.aspx    成绩查询：table#tbXsxx（学期标题 + 学院/专业/行政班）+ table#DataGrid1（14 列）
  *   - tjkbcx.aspx       班级课表：table#Table3 里的「实践课(或无上课时间)信息」+ table#DBGrid（调停补课）
+ *   - pyjh.aspx         培养计划（v6.3）：table#DBGrid，16 列
+ *   - xsdjkscx.aspx     等级考试（v6.3）：table#DataGrid1，10 列
+ *   - xsbkkscx.aspx     补考安排（v6.3）：table#DataGrid1，7 列（无「校区」，与考试表共用解析）
  *
  * 解析原则：
  *  1. 一律**按表头文字定位列**，不写死列号 —— 教务加一列（比如「备注」）不会把整行错位；
@@ -21,12 +24,24 @@ object EduParser {
         val warnings: List<String>,
     )
 
-    fun parseAll(examHtml: String, gradeHtml: String, classHtml: String): Result {
+    fun parseAll(
+        examHtml: String,
+        gradeHtml: String,
+        classHtml: String,
+        planHtml: String = "",
+        levelHtml: String = "",
+        retakeHtml: String = "",
+    ): Result {
         val warnings = mutableListOf<String>()
 
         val grades = parseGrades(gradeHtml, warnings)
         val exams = parseExams(examHtml, warnings)
         val extra = parseClassExtra(classHtml, warnings)
+        // 培养计划抓失败时 planHtml 为空：不算错误，只少一段数据（老版本教务可能没有这页）
+        val plan = if (planHtml.isBlank()) emptyList() else parsePlan(planHtml, warnings)
+        // 等级考试 / 补考同理：页面抓失败只少一段，不影响整轮同步
+        val levels = if (levelHtml.isBlank()) emptyList() else parseLevels(levelHtml, warnings)
+        val retakes = if (retakeHtml.isBlank()) emptyList() else parseRetakes(retakeHtml, warnings)
 
         val snapshot = EduSnapshot(
             syncedAt = System.currentTimeMillis(),
@@ -38,16 +53,47 @@ object EduParser {
             grades = grades.items,
             practice = extra.practice,
             adjusts = extra.adjusts,
+            plan = plan,
+            retakes = retakes,
+            levels = levels,
         )
         return Result(snapshot, warnings)
     }
 
     // ───────────────────────── 考试 ─────────────────────────
 
-    fun parseExams(html: String, warnings: MutableList<String>): List<Exam> {
+    fun parseExams(html: String, warnings: MutableList<String>): List<Exam> =
+        parseExamTable(
+            html = html,
+            warnings = warnings,
+            missTable = "考试页里没找到成绩表（可能被重定向到登录页），本轮没有更新考试安排",
+            missHeader = "考试页结构变了（表头里没有「考试时间」），本轮跳过考试安排",
+        )
+
+    /**
+     * 补考安排（xsbkkscx.aspx，7 列：选课课号/课程名称/姓名/考试时间/考试地点/座位号/考试形式，v6.3）。
+     *
+     * 表结构跟期末考试的 8 列几乎一样（只少一列「校区」），所以复用同一套列定位和行解析；
+     * 单独一个列表是因为这数据只在补考季才有，界面要单独成节。
+     */
+    fun parseRetakes(html: String, warnings: MutableList<String>): List<Exam> =
+        parseExamTable(
+            html = html,
+            warnings = warnings,
+            missTable = "补考页里没找到考试表（可能被重定向到登录页），本轮没有更新补考安排",
+            missHeader = "补考页结构变了（表头里没有「考试时间」），本轮跳过补考安排",
+        )
+
+    /** 考试 / 补考共用：两张表列名几乎一致，只有缺失的列取不到值而已 */
+    private fun parseExamTable(
+        html: String,
+        warnings: MutableList<String>,
+        missTable: String,
+        missHeader: String,
+    ): List<Exam> {
         val table = HtmlLite.findTableById(html, "DataGrid1")
         if (table == null) {
-            warnings += "考试页里没找到成绩表（可能被重定向到登录页），本轮没有更新考试安排"
+            warnings += missTable
             return emptyList()
         }
         val rows = HtmlLite.tableRows(table)
@@ -57,7 +103,7 @@ object EduParser {
         val col = header.indexOf("考试时间")
         if (col < 0) {
             // 成绩页也是 id=DataGrid1，但表头没有「考试时间」，说明抓到的不是考试页
-            warnings += "考试页结构变了（表头里没有「考试时间」），本轮跳过考试安排"
+            warnings += missHeader
             return emptyList()
         }
         val cCourse = header.indexOfFirst { it.contains("课程名称") }
@@ -114,6 +160,60 @@ object EduParser {
 
     private fun padClock(s: String): String = s.split(":").let {
         if (it.size == 2) "%02d:%02d".format(it[0].toIntOrNull() ?: 0, it[1].toIntOrNull() ?: 0) else s
+    }
+
+    // ─────────────────────── 等级考试 ───────────────────────
+
+    /**
+     * 等级考试成绩（xsdjkscx.aspx，10 列，v6.3）：
+     * 学年 / 学期 / 等级考试名称 / 准考证号 / 考试日期 / 成绩 / 听力成绩 / 阅读成绩 / 写作成绩 / 综合成绩。
+     *
+     * 本账号这张表是空的（还没考四六级），所以「只有表头」必须当成正常空态、不报警告；
+     * 只有表头结构对不上才提示。四六级各分项成绩只在大表里有，别把「成绩」和「综合成绩」混成一个字段。
+     */
+    fun parseLevels(html: String, warnings: MutableList<String>): List<LevelExam> {
+        val table = HtmlLite.findTableById(html, "DataGrid1")
+        if (table == null) {
+            warnings += "等级考试页里没找到成绩表（可能被重定向到登录页），本轮没有更新等级考试"
+            return emptyList()
+        }
+        val rows = HtmlLite.tableRows(table)
+        if (rows.size < 2) return emptyList()   // 只有表头 = 还没考过，正常
+
+        val head = rows.first()
+        fun col(vararg keys: String): Int = head.indexOfFirst { h -> keys.any { h.contains(it) } }
+        val cName = col("等级考试名称")
+        if (cName < 0) {
+            warnings += "等级考试页结构变了（表头里没有「等级考试名称」），本轮跳过等级考试"
+            return emptyList()
+        }
+        val cYear = col("学年")
+        val cTerm = col("学期")
+        val cTicket = col("准考证")
+        val cDate = col("考试日期")
+        val cScore = head.indexOfFirst { it.trim() == "成绩" }
+        val cListen = col("听力成绩")
+        val cRead = col("阅读成绩")
+        val cWrite = col("写作成绩")
+        val cTotal = col("综合成绩")
+
+        return rows.drop(1).mapNotNull { cells ->
+            fun at(i: Int): String = if (i >= 0 && i in cells.indices) cells[i].trim() else ""
+            val name = at(cName)
+            if (name.isBlank()) return@mapNotNull null
+            LevelExam(
+                year = at(cYear),
+                term = at(cTerm),
+                name = name,
+                ticket = at(cTicket),
+                dateText = at(cDate),
+                score = at(cScore),
+                listen = at(cListen),
+                read = at(cRead),
+                write = at(cWrite),
+                total = at(cTotal),
+            )
+        }.distinctBy { it.name to it.dateText to it.score }
     }
 
     // ───────────────────────── 成绩 ─────────────────────────
@@ -252,6 +352,67 @@ object EduParser {
                 place = at(cPlace),
             )
         }.distinctBy { it.name to it.weeks }
+    }
+
+    // ───────────────────────── 培养计划 ─────────────────────────
+
+    /**
+     * 培养计划（pyjh.aspx）：table#DBGrid，16 列
+     * = 课程代码/课程名称/学分/周学时/考核方式/课程性质/课程类别/建议修读学期/课程信息/
+     *   辅修标识/专业方向/组代码/模块代码/通过情况/起始结束周/是否短学期
+     *
+     * 这一页有两张「教学计划」表：第一张是本专业的（table#DBGrid），第二张是「第二专业教学计划」
+     * （没有 DBGrid 这个 id）。只取第一张，避免把第二专业的课混进本专业的培养方案。
+     */
+    fun parsePlan(html: String, warnings: MutableList<String>): List<PlanCourse> {
+        val table = HtmlLite.findTableById(html, "DBGrid")
+        if (table == null) {
+            warnings += "培养计划页里没找到课程表（页面结构可能变了），本轮没有更新培养计划"
+            return emptyList()
+        }
+        val rows = HtmlLite.tableRows(table)
+        if (rows.size < 2) return emptyList()
+
+        val head = rows.first()
+        fun col(vararg keys: String): Int {
+            for (k in keys) {
+                val i = head.indexOfFirst { it.contains(k) }
+                if (i >= 0) return i
+            }
+            return -1
+        }
+        val cCode = col("课程代码")
+        val cName = col("课程名称")
+        val cCredit = col("学分")
+        val cHours = col("周学时")
+        val cAssess = col("考核方式")
+        val cNature = col("课程性质")
+        val cCategory = col("课程类别")
+        val cTerm = col("建议修读学期")
+        val cWeeks = col("起始结束周", "起止周")
+        if (cName < 0 || cTerm < 0) {
+            warnings += "培养计划页结构变了（表头里没有「课程名称」或「建议修读学期」），本轮跳过培养计划"
+            return emptyList()
+        }
+
+        return rows.drop(1).mapNotNull { cells ->
+            fun at(i: Int): String = if (i >= 0 && i in cells.indices) cells[i] else ""
+            val name = at(cName)
+            // 表格底部的「合计/小计」行没有课程名，跳过
+            if (name.isBlank() || name.contains("合计") || name.contains("小计")) return@mapNotNull null
+            val creditText = at(cCredit)
+            PlanCourse(
+                code = at(cCode),
+                name = name,
+                credit = creditText.toDoubleOrNull() ?: 0.0,
+                hours = at(cHours),
+                assess = at(cAssess),
+                nature = at(cNature),
+                category = at(cCategory),
+                term = Regex("""\d+""").find(at(cTerm))?.value?.toIntOrNull() ?: 0,
+                weeks = at(cWeeks),
+            )
+        }.distinctBy { it.code to it.name }
     }
 
     private fun parseAdjusts(html: String): List<AdjustRecord> {

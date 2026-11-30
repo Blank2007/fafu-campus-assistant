@@ -185,7 +185,7 @@ private fun SyncBody(onSynced: (EduSnapshot) -> Unit) {
         scope.launch {
             try {
                 val name = withContext(Dispatchers.IO) { session.login(studentId, password, code) }
-                status = "登录成功，正在读取考试 / 成绩 / 调停课 / 课表…"
+                status = "登录成功，正在读取考试 / 补考 / 成绩 / 等级考试 / 调停课 / 培养计划 / 课表…"
                 val outcome = withContext(Dispatchers.IO) { EduSync.sync(session, studentId, name) }
                 val snapshot = outcome.result.snapshot
 
@@ -256,7 +256,7 @@ private fun SyncBody(onSynced: (EduSnapshot) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
-            "登录一次教务，把考试安排、成绩、实践课与调停课一起读到本机。只读取，不改动教务里的任何数据。",
+            "登录一次教务，把考试安排、补考与等级考试、成绩、实践课、调停课与培养计划一起读到本机。只读取，不改动教务里的任何数据。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -439,10 +439,13 @@ private fun SyncDone(
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 StatLine("考试安排", "${snapshot.exams.size} 场")
+                StatLine("补考安排", "${snapshot.retakes.size} 场")
                 StatLine("成绩记录", "${snapshot.grades.size} 条")
+                StatLine("等级考试", "${snapshot.levels.size} 门")
                 if (snapshot.termLabel.isNotBlank()) StatLine("成绩学期", snapshot.termLabel)
                 StatLine("实践课", "${snapshot.practice.size} 门")
                 StatLine("调停补课", "${snapshot.adjusts.size} 条")
+                StatLine("培养计划", "${snapshot.plan.size} 门")
                 if (snapshot.clazz.isNotBlank()) StatLine("行政班", snapshot.clazz)
                 StatLine(
                     "课表",

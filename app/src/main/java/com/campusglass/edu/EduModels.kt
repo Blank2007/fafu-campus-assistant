@@ -35,6 +35,36 @@ data class Exam(
     }.getOrDefault(Long.MAX_VALUE)
 }
 
+/**
+ * 等级考试（xsdjkscx.aspx，10 列，v6.3）。
+ *
+ * 四六级、计算机等级这类全国考试的成绩。跟 [Exam] 不是一回事：
+ * [Exam] 是教务处排的期末考试（还没考），这里是已经考完出分的证书成绩。
+ */
+data class LevelExam(
+    val year: String,
+    val term: String,
+    /** 等级考试名称，如「全国大学英语四级考试」 */
+    val name: String,
+    /** 准考证号 */
+    val ticket: String,
+    /** 考试日期，原文可能只有年月日或空 */
+    val dateText: String,
+    val score: String,
+    val listen: String,
+    val read: String,
+    val write: String,
+    val total: String,
+) {
+    /** 副标题：学年学期 · 准考证号 · 考试日期 */
+    val sub: String
+        get() = listOf(
+            listOf(year, term).filter { it.isNotBlank() }.joinToString(" "),
+            if (ticket.isNotBlank()) "准考证 " + ticket else "",
+            dateText,
+        ).filter { it.isNotBlank() }.joinToString(" · ")
+}
+
 /** 成绩（xscjcx_dq.aspx，14 列） */
 data class Grade(
     val year: String,
@@ -76,6 +106,31 @@ data class AdjustRecord(
     val appliedAt: String,
 )
 
+/**
+ * 培养计划里的一门课（pyjh.aspx 的 DBGrid，16 列）。
+ *
+ * 这是「本专业要修哪些课」的大纲，不是「我这学期上了什么」——两者别混：
+ * 成绩单是已发生的事，培养计划是培养方案里规定的课。教务默认只显示第 1 学期的，
+ * 同步时用 POST 把「建议修读学期」改成「全部」才能一次拿到整个专业（v6.3）。
+ */
+data class PlanCourse(
+    val code: String,
+    val name: String,
+    val credit: Double,
+    /** 周学时，原文形如「4.0-2.0」（理论-实验） */
+    val hours: String,
+    /** 考核方式：考试 / 考查 / 空 */
+    val assess: String,
+    /** 课程性质：公共必修课 / 学科基础课 / 专业基础课 … */
+    val nature: String,
+    /** 课程类别，多数行是空的 */
+    val category: String,
+    /** 建议修读学期（1-9），解析不出为 0 */
+    val term: Int,
+    /** 起始结束周，原文形如「01-20」 */
+    val weeks: String,
+)
+
 /** 一次同步的完整结果 */
 data class EduSnapshot(
     val syncedAt: Long = 0L,
@@ -88,9 +143,25 @@ data class EduSnapshot(
     val grades: List<Grade> = emptyList(),
     val practice: List<PracticeCourse> = emptyList(),
     val adjusts: List<AdjustRecord> = emptyList(),
+    /** 培养计划（v6.3）：整个专业的课程大纲，与「已修」无关 */
+    val plan: List<PlanCourse> = emptyList(),
+    /** 补考安排（v6.3，xsbkkscx.aspx）：结构与考试一样，只是列表单独放，界面并进「考试」段 */
+    val retakes: List<Exam> = emptyList(),
+    /** 等级考试成绩（v6.3，xsdjkscx.aspx） */
+    val levels: List<LevelExam> = emptyList(),
 ) {
     val isEmpty: Boolean
-        get() = exams.isEmpty() && grades.isEmpty() && practice.isEmpty() && adjusts.isEmpty()
+        get() = exams.isEmpty() && grades.isEmpty() && practice.isEmpty() &&
+            adjusts.isEmpty() && plan.isEmpty() && retakes.isEmpty() && levels.isEmpty()
+
+    /** 培养计划按建议修读学期分组，学期升序，学期 0（解析不出）排最后 */
+    fun planByTerm(): List<Pair<Int, List<PlanCourse>>> =
+        plan.groupBy { it.term }.toList()
+            .sortedWith(compareBy({ if (it.first <= 0) Int.MAX_VALUE else it.first }, { it.first }))
+            .map { (term, list) -> term to list }
+
+    /** 培养计划总学分（只算有学分的课） */
+    val planCredits: Double get() = plan.filter { it.credit > 0 }.sumOf { it.credit }
 
     /** 加权平均绩点（按学分加权，只算有绩点的课程） */
     val weightedGpa: Double?
@@ -191,6 +262,30 @@ object EduStore {
                 put(JSONArray().apply { put(a.no); put(a.course); put(a.original); put(a.current); put(a.appliedAt) })
             }
         })
+        o.put("plan", JSONArray().apply {
+            s.plan.forEach { p ->
+                put(JSONArray().apply {
+                    put(p.code); put(p.name); put(p.credit); put(p.hours); put(p.assess)
+                    put(p.nature); put(p.category); put(p.term); put(p.weeks)
+                })
+            }
+        })
+        o.put("retakes", JSONArray().apply {
+            s.retakes.forEach { e ->
+                put(JSONArray().apply {
+                    put(e.course); put(e.timeText); put(e.date); put(e.startTime); put(e.endTime)
+                    put(e.place); put(e.form); put(e.seat); put(e.campus); put(e.courseNo)
+                })
+            }
+        })
+        o.put("levels", JSONArray().apply {
+            s.levels.forEach { l ->
+                put(JSONArray().apply {
+                    put(l.year); put(l.term); put(l.name); put(l.ticket); put(l.dateText)
+                    put(l.score); put(l.listen); put(l.read); put(l.write); put(l.total)
+                })
+            }
+        })
         return o.toString()
     }
 
@@ -231,6 +326,31 @@ object EduStore {
                 current = str(a, 3), appliedAt = str(a, 4),
             )
         }
+        val plan = (0 until arr("plan").length()).map { i ->
+            val a = arr("plan").getJSONArray(i)
+            PlanCourse(
+                code = str(a, 0), name = str(a, 1),
+                credit = dbl(a, 2), hours = str(a, 3), assess = str(a, 4),
+                nature = str(a, 5), category = str(a, 6),
+                term = str(a, 7).toIntOrNull() ?: 0, weeks = str(a, 8),
+            )
+        }
+        val retakes = (0 until arr("retakes").length()).map { i ->
+            val a = arr("retakes").getJSONArray(i)
+            Exam(
+                course = str(a, 0), timeText = str(a, 1), date = str(a, 2),
+                startTime = str(a, 3), endTime = str(a, 4), place = str(a, 5),
+                form = str(a, 6), seat = str(a, 7), campus = str(a, 8), courseNo = str(a, 9),
+            )
+        }
+        val levels = (0 until arr("levels").length()).map { i ->
+            val a = arr("levels").getJSONArray(i)
+            LevelExam(
+                year = str(a, 0), term = str(a, 1), name = str(a, 2), ticket = str(a, 3),
+                dateText = str(a, 4), score = str(a, 5), listen = str(a, 6),
+                read = str(a, 7), write = str(a, 8), total = str(a, 9),
+            )
+        }
         return EduSnapshot(
             syncedAt = o.optLong("syncedAt", 0L),
             termLabel = o.optString("termLabel", ""),
@@ -241,6 +361,9 @@ object EduStore {
             grades = grades,
             practice = practice,
             adjusts = adjusts,
+            plan = plan,
+            retakes = retakes,
+            levels = levels,
         )
     }
 }

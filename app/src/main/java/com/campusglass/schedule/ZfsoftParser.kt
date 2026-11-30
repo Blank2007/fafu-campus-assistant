@@ -26,6 +26,17 @@ import java.util.UUID
  */
 object ZfsoftParser {
 
+    /**
+     * 是不是正方的「ERROR - 系统繁忙」错误页。
+     *
+     * 教务有些页面会 302 到 /zdy.htm?aspxerrorpath=/xxx.aspx，但重定向后的页面正文里
+     * 并没有 aspxerrorpath 字样（2026-11-30 实测：补考查询页 xbkkscx.aspx 不论带不带 xm
+     * 参数都这样，同一会话其它页全正常），只能靠错误页模板特征认出来。
+     * 认不出来的话，解析器只会回一句「页面结构变了」，把教务自己报错这件事盖掉。
+     */
+    fun isErrorPage(html: String): Boolean =
+        html.contains("content_no") && html.contains("ERROR")
+
     private const val MAX_PERIOD = 24
 
     /** 周次文本特征：用于判断单元格里哪一行是周次 */

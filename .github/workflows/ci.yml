@@ -186,12 +186,12 @@ jobs:
       - name: APK 签名配置结构未被破坏 / Signing config structure intact
         shell: bash
         run: |
-          # ⚠️ 本项目坚持用固定的 debug keystore 签名（A-1）：
-          # 证书必须恒为 f2e3c949…，否则老用户覆盖安装会报签名冲突、必须卸载重装（课表全丢）。
-          # 这条守卫只在"签名配置被误删/误改"时报警；产物本身由本地 check-signing.sh 把关。
-          # The project intentionally ships a fixed debug keystore; if the signing config is
-          # accidentally removed, existing users cannot upgrade without uninstalling. This guard
-          # only flags structural edits (the APK itself is verified by check-signing.sh locally).
+          # ⚠️ v6.0 起改用正式签名（证书必须恒为 2ee0d898…，RSA 4096 / 30 年）。
+          # 一旦这张证书变了，老用户覆盖安装会报签名冲突、必须卸载重装（课表全丢）。
+          # 这条守卫只在"签名配置被误删/误改"时报警；产物本身由本地 check-signing.ps1 把关。
+          # Since v6.0 the app ships a real release certificate (must stay 2ee0d898…).
+          # If it ever changes, existing users cannot upgrade without uninstalling. This guard
+          # only flags structural edits (the APK itself is verified by check-signing.ps1 locally).
           set -euo pipefail
           fail() { echo "::error file=app/build.gradle.kts::$1"; exit 1; }
           grep -qE 'signingConfigs\s*\{' app/build.gradle.kts || fail "signingConfigs 块缺失"
@@ -249,3 +249,61 @@ jobs:
           [ -f LICENSE ] || { echo "::error::缺少 LICENSE 文件"; exit 1; }
           head -1 LICENSE | grep -qi 'MIT License' || { echo "::error::LICENSE 首行不是 MIT License"; exit 1; }
           echo "LICENSE 存在且为 MIT。"
+
+      - name: 自动更新验签实现 / Auto-update signature verification
+        shell: python
+        run: |
+          # v6.2 的血泪教训：Android 上没有可用的 Ed25519 KeyFactory。
+          #   KeyFactory.getInstance("Ed25519") 在真机上必然抛 InvalidKeySpecException
+          #   （会被转到 AndroidKeyStore 的实现里，只接受 KeyGenParameterSpec 生成的密钥），
+          #   Signature.getInstance("Ed25519") 只有 KeyStore 包装 provider，喂普通 PublicKey 也不行。
+          # 旧实现因此在所有设备上恒返回 false，用户看到"签名验证没通过"= 自动更新自 v4.11 起一直是死的。
+          # 现在用纯 Kotlin 实现（ui/settings/Ed25519.kt），这条守卫防止有人"优化"回 java.security。
+          # Lesson learned in v6.2: Android has no usable Ed25519 KeyFactory — the JCA path can only
+          # throw, which made auto-update verification silently fail on every device. Never go back.
+          import base64, pathlib, sys
+
+          ed = pathlib.Path("app/src/main/java/com/campusglass/ui/settings/Ed25519.kt")
+          uv = pathlib.Path("app/src/main/java/com/campusglass/ui/settings/UpdateVerify.kt")
+          bad = []
+
+          if not ed.is_file():
+              bad.append("ui/settings/Ed25519.kt 不见了 —— 验签必须走纯 Kotlin 实现")
+          # 只看真正的代码行：Ed25519.kt 的文件头注释里本来就把 JCA 写法当反例写着，不能算命中
+          # Only real code lines count — Ed25519.kt's header comment quotes the JCA call as a counter-example.
+          def code_lines(p):
+              for n, ln in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+                  t = ln.strip()
+                  if not t or t.startswith(("*", "//", "/*")) or t.startswith("#"):
+                      continue
+                  yield n, ln
+
+          for p in (ed, uv):
+              if not p.is_file():
+                  continue
+              for n, ln in code_lines(p):
+                  if 'getInstance("Ed25519")' in ln or "getInstance('Ed25519')" in ln:
+                      bad.append(f"{p.as_posix()}:{n} 出现 java.security 的 Ed25519 调用 —— Android 上不可用")
+
+          if uv.is_file():
+              txt = uv.read_text(encoding="utf-8")
+              # KEYS_B64 至少要有一把公钥，且每把都得是合法的 Ed25519 SPKI（44 字节，前缀 302a300506032b6570032100）
+              keys = [k for k in __import__("re").findall(r'"([A-Za-z0-9+/=]{40,})"', txt)]
+              spki_prefix = bytes.fromhex("302a300506032b6570032100")
+              legit = 0
+              for k in keys:
+                  try:
+                      raw = base64.b64decode(k, validate=True)
+                  except Exception:
+                      continue
+                  if len(raw) == 44 and raw.startswith(spki_prefix):
+                      legit += 1
+              if legit == 0:
+                  bad.append("UpdateVerify.KEYS_B64 里没有合法的 Ed25519 公钥（应为 44 字节 SPKI，前缀 302a300506032b6570032100）")
+              print(f"内置 Ed25519 公钥：{legit} 把合法")
+
+          if bad:
+              for b in bad:
+                  print(f"::error::{b}")
+              sys.exit(1)
+          print("验签走纯 Kotlin Ed25519 实现，内置公钥格式合法。")

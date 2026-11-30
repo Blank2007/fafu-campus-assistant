@@ -29,6 +29,12 @@ object EduSync {
     private const val PAGE_SCHEDULE = "xskbcx.aspx"
     private const val GN_SCHEDULE = "N121602"
 
+    /** 等级考试成绩；补考安排（v6.3，两页都是 GET 即出数据） */
+    private const val PAGE_LEVEL = "xsdjkscx.aspx"
+    private const val GN_LEVEL = "N121605"
+    private const val PAGE_RETAKE = "xbkkscx.aspx"
+    private const val GN_RETAKE = "N121614"
+
     data class Outcome(
         val result: EduParser.Result,
         /** 失败页面的提示（至少一页失败时非空） */
@@ -58,12 +64,36 @@ object EduSync {
                 ""
             }
 
+        // 补考页是可选页：教务在没开补考/页面自身异常时会直接 302 到
+        // /zdy.htm?aspxerrorpath=/xbkkscx.aspx 的服务器错误页（实测 2026-11-30，同会话其它页都正常）。
+        // 所以这一页不带 xm 抓（带了就报错），失败也不记进 failedPages —— 不拿教务自己的毛病打扰用户。
+        fun grabOptional(page: String, gn: String): String =
+            try {
+                session.fetchModuleHtml(studentId, name, page, gn, includeName = false)
+            } catch (e: ZfsoftException) {
+                ""
+            }
+
+        // 培养计划要走 POST（默认只显示第 1 学期），跟其它页的 GET 不一样
+        fun grabPlan(): String =
+            try {
+                session.fetchPlanHtml(studentId, name)
+            } catch (e: ZfsoftException) {
+                failed += "培养计划：" + (e.message ?: "抓取失败")
+                ""
+            }
+
         val examHtml = grab(PAGE_EXAM, GN_EXAM, "考试安排")
         val gradeHtml = grab(PAGE_GRADE, GN_GRADE, "成绩")
         val classHtml = grab(PAGE_CLASS, GN_CLASS, "班级课表")
+        val planHtml = grabPlan()
+        val levelHtml = grab(PAGE_LEVEL, GN_LEVEL, "等级考试")
+        val retakeHtml = grabOptional(PAGE_RETAKE, GN_RETAKE)
         val scheduleHtml = grab(PAGE_SCHEDULE, GN_SCHEDULE, "课表")
 
-        val result = EduParser.parseAll(examHtml, gradeHtml, classHtml)
+        val result = EduParser.parseAll(
+            examHtml, gradeHtml, classHtml, planHtml, levelHtml, retakeHtml,
+        )
 
         // 课表解析：解析器遇到结构变了会返回 warnings，这里透传给界面
         val parsed = if (scheduleHtml.isBlank()) {

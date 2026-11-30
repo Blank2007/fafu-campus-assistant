@@ -1,6 +1,7 @@
 package com.campusglass.edu
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -204,6 +205,84 @@ class EduLogicTest {
         assertEquals(1, warnings.size)
     }
 
+    // ───────────────────── 培养计划 (pyjh.aspx) ─────────────────────
+
+    private val planPage = """
+        <html><body>
+        <table id="DBGrid" class="datelist" border="0" cellspacing="0" cellpadding="2">
+        <tr class="datelisthead">
+            <td>课程代码</td><td>课程名称</td><td>学分</td><td>周学时</td><td>考核方式</td>
+            <td>课程性质</td><td>课程类别</td><td>建议修读学期</td><td>课程信息</td><td>辅修标识</td>
+            <td>专业方向</td><td>组代码</td><td>模块代码</td><td>通过情况</td><td>起始结束周</td><td>是否短学期</td>
+        </tr>
+        <tr>
+            <td>0203110</td><td>电子科学与技术专业导论</td><td>0.5</td><td>2.0-0.0</td><td></td>
+            <td>专业基础课</td><td></td><td>1</td><td>查看介绍</td><td></td>
+            <td>无方向</td><td></td><td></td><td></td><td>01-20</td><td></td>
+        </tr>
+        <tr>
+            <td>0203120</td><td>高等数学A1</td><td>5.0</td><td>4.0-2.0</td><td>考试</td>
+            <td>学科基础课</td><td></td><td>2</td><td>查看介绍</td><td></td>
+            <td>无方向</td><td></td><td></td><td></td><td>01-16</td><td></td>
+        </tr>
+        <tr>
+            <td></td><td>合计</td><td>5.5</td><td></td><td></td><td></td><td></td><td></td><td></td>
+            <td></td><td></td><td></td><td></td><td></td><td></td><td></td>
+        </tr>
+        </table>
+        </body></html>
+    """.trimIndent()
+
+    @Test
+    fun parsePlan_reads_courses_by_header_and_skips_total_row() {
+        val warnings = mutableListOf<String>()
+        val plan = EduParser.parsePlan(planPage, warnings)
+        assertTrue(warnings.isEmpty())
+        assertEquals(2, plan.size)          // 「合计」行没有课程名，必须被跳过
+
+        val p = plan.first()
+        assertEquals("0203110", p.code)
+        assertEquals("电子科学与技术专业导论", p.name)
+        assertEquals(0.5, p.credit, 1e-9)
+        assertEquals("2.0-0.0", p.hours)
+        assertEquals("专业基础课", p.nature)
+        assertEquals("", p.category)
+        assertEquals(1, p.term)
+        assertEquals("01-20", p.weeks)
+
+        val q = plan[1]
+        assertEquals("考试", q.assess)
+        assertEquals(2, q.term)
+    }
+
+    @Test
+    fun parsePlan_groups_by_term_and_sums_credits() {
+        val plan = EduParser.parsePlan(planPage, mutableListOf())
+        val snap = EduSnapshot(syncedAt = 0L, plan = plan)
+        val groups = snap.planByTerm()
+        assertEquals(2, groups.size)
+        assertEquals(1, groups[0].first)
+        assertEquals(2, groups[1].first)
+        assertEquals(5.5, snap.planCredits, 1e-9)
+    }
+
+    @Test
+    fun parsePlan_warns_when_table_missing() {
+        val warnings = mutableListOf<String>()
+        val plan = EduParser.parsePlan("<html><body>登录已失效</body></html>", warnings)
+        assertTrue(plan.isEmpty())
+        assertEquals(1, warnings.size)
+        assertTrue(warnings.first().contains("培养计划"))
+    }
+
+    @Test
+    fun parseAll_without_plan_html_keeps_other_sections() {
+        // 老版本教务没有培养计划页时，同步不该整轮失败：只少一段
+        val r = EduParser.parseAll(examPage, gradePage, classPage, "")
+        assertTrue(r.snapshot.plan.isEmpty())
+        assertTrue(r.snapshot.exams.isNotEmpty())
+    }
+
     // ───────────────────── 展示格式化 ─────────────────────
 
     @Test
@@ -277,5 +356,115 @@ class EduLogicTest {
         assertEquals("3.07", EduFormat.gpa(3.0714))
         assertEquals("", EduFormat.gpa(null))
         assertNotNull(EduFormat.syncTime(1_700_000_000_000L))
+    }
+
+    // ─────────────────── 等级考试 / 补考 (v6.3) ───────────────────
+
+    private val levelPage = """
+        <html><body>
+        <table class="datelist" id="DataGrid1" width="100%">
+        <tr class="datelisthead"><td>学年</td><td>学期</td><td>等级考试名称</td><td>准考证号</td><td>考试日期</td><td>成绩</td><td>听力成绩</td><td>阅读成绩</td><td>写作成绩</td><td>综合成绩</td></tr>
+        <tr><td>2026-2027</td><td>1</td><td>全国大学英语四级考试</td><td>350101261100101</td><td>2026年12月12日</td><td>512</td><td>150</td><td>180</td><td>82</td><td>100</td></tr>
+        <tr><td>2026-2027</td><td>1</td><td>全国计算机等级考试二级</td><td>350101261100102</td><td>2026年9月26日</td><td>合格</td><td></td><td></td><td></td><td></td></tr>
+        </table>
+        </body></html>
+    """.trimIndent()
+
+    /** 本账号实测就是「只有表头、没有数据行」，这种不能报警告 */
+    private val levelEmptyPage = """
+        <html><body>
+        <table class="datelist" id="DataGrid1" width="100%">
+        <tr class="datelisthead"><td>学年</td><td>学期</td><td>等级考试名称</td><td>准考证号</td><td>考试日期</td><td>成绩</td><td>听力成绩</td><td>阅读成绩</td><td>写作成绩</td><td>综合成绩</td></tr>
+        </table>
+        </body></html>
+    """.trimIndent()
+
+    /** 补考表只有 7 列（没有「校区」），其余列名与考试表一致 */
+    private val retakePage = """
+        <html><body>
+        <table class="datelist" id="DataGrid1" width="100%">
+        <tr class="datelisthead"><td height="26">选课课号</td><td>课程名称</td><td>姓名</td><td>考试时间</td><td>考试地点</td><td>座位号</td><td>考试形式</td></tr>
+        <tr><td>2026-2027-1-001</td><td>高等数学A1</td><td>张三</td><td>2026年12月20日(14:00-16:00)</td><td>厚德B106</td><td>31</td><td>闭卷</td></tr>
+        </table>
+        </body></html>
+    """.trimIndent()
+
+    @Test
+    fun parseLevels_reads_all_columns() {
+        val warnings = mutableListOf<String>()
+        val levels = EduParser.parseLevels(levelPage, warnings)
+        assertEquals(0, warnings.size)
+        assertEquals(2, levels.size)
+
+        val cet4 = levels[0]
+        assertEquals("2026-2027", cet4.year)
+        assertEquals("1", cet4.term)
+        assertEquals("全国大学英语四级考试", cet4.name)
+        assertEquals("350101261100101", cet4.ticket)
+        assertEquals("2026年12月12日", cet4.dateText)
+        assertEquals("512", cet4.score)
+        // 「成绩」和「综合成绩」是两列，不能混
+        assertEquals("150", cet4.listen)
+        assertEquals("180", cet4.read)
+        assertEquals("82", cet4.write)
+        assertEquals("100", cet4.total)
+        // 证书类考试没有分项，字段要留空而不是粘到前一列
+        assertEquals("合格", levels[1].score)
+        assertEquals("", levels[1].listen)
+        assertEquals("", levels[1].total)
+    }
+
+    @Test
+    fun parseLevels_empty_table_is_not_a_warning() {
+        val warnings = mutableListOf<String>()
+        assertTrue(EduParser.parseLevels(levelEmptyPage, warnings).isEmpty())
+        assertEquals(0, warnings.size)
+    }
+
+    @Test
+    fun parseLevels_warns_when_header_unrecognized() {
+        val warnings = mutableListOf<String>()
+        val levels = EduParser.parseLevels(gradePage, warnings)
+        assertTrue(levels.isEmpty())
+        assertEquals(1, warnings.size)
+        assertTrue(warnings.first().contains("等级考试"))
+    }
+
+    @Test
+    fun parseRetakes_reads_rows_without_campus_column() {
+        val warnings = mutableListOf<String>()
+        val retakes = EduParser.parseRetakes(retakePage, warnings)
+        assertEquals(0, warnings.size)
+        assertEquals(1, retakes.size)
+        val r = retakes.first()
+        assertEquals("高等数学A1", r.course)
+        assertEquals("2026-12-20", r.date)
+        assertEquals("14:00", r.startTime)
+        assertEquals("16:00", r.endTime)
+        assertEquals("厚德B106", r.place)
+        assertEquals("31", r.seat)
+        assertEquals("闭卷", r.form)
+        // 补考表没有校区列，取不到就是空串
+        assertEquals("", r.campus)
+    }
+
+    @Test
+    fun parseAll_wires_levels_and_retakes() {
+        val result = EduParser.parseAll(
+            examPage, gradePage, classPage, "", levelPage, retakePage,
+        )
+        assertEquals(2, result.snapshot.levels.size)
+        assertEquals(1, result.snapshot.retakes.size)
+        // 等级考试 + 补考不影响原有的考试/成绩解析
+        assertEquals(2, EduParser.parseExams(examPage, mutableListOf()).size)
+        assertFalse(result.snapshot.isEmpty)
+    }
+
+    @Test
+    fun snapshot_with_only_levels_is_not_empty() {
+        // 只有等级考试成绩也算有数据：首页/学业页不该提示「还没同步」
+        val snap = EduSnapshot(levels = listOf(LevelExam("2026-2027", "1", "四级", "1", "", "512", "", "", "", "")))
+        assertFalse(snap.isEmpty)
+        assertEquals("2026-2027 1 · 准考证 1", snap.levels.first().sub)
     }
 }

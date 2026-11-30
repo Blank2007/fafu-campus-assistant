@@ -149,4 +149,24 @@ class ZfsoftParserTest {
     fun parseWeeks_capsAtMaxWeek() {
         assertTrue(ZfsoftParser.parseWeeks("1-9999周").max() <= 60)
     }
+
+    // ---------------- 教务自己的错误页（v6.3） ----------------
+
+    /**
+     * 2026-11-30 真机抓到的那一页（补考查询页 302 过来的），只保留模板特征。
+     * 注意正文里没有 aspxerrorpath 字样，这正是当初误判成「页面结构变了」的原因。
+     */
+    @Test
+    fun isErrorPage_detectsZfsoftBusyPage() {
+        val html = "<HTML><HEAD><title>ERROR - 系统繁忙</title></HEAD>" +
+            "<body><div id=\"main\"><div id=\"content_no\"><font color=\"red\">" +
+            "<p class=t14>错误原因：系统繁忙！</p></div></div></body></HTML>"
+        assertTrue(ZfsoftParser.isErrorPage(html))
+    }
+
+    @Test
+    fun isErrorPage_falseForNormalPages() {
+        assertTrue(!ZfsoftParser.isErrorPage(header))
+        assertTrue(!ZfsoftParser.isErrorPage(""))
+    }
 }

@@ -35,6 +35,10 @@ object ZfsoftClient {
      * 随后每个功能页又 302 回登录页。原来的文案「登录状态已失效，请重新登录」会让人以为账号有问题，
      * 实际只要点「换验证码」拿张新的、立刻提交就好 —— 所以文案里必须给出这条可操作建议。
      */
+    /** 正方内部报错时的统一提示 */
+    const val ERROR_PAGE = "教务这个页面暂时打不开（服务器内部报错）"
+
+
     private const val SESSION_LOST =
         "登录状态没保住（验证码有效期很短，隔久了提交就会这样）。点「换验证码」刷新一张，然后马上点同步"
 
@@ -54,6 +58,14 @@ object ZfsoftClient {
 
     /** 课表页固定参数（正方左菜单里的功能号） */
     private const val GNMKDM = "N121601"
+
+    /**
+     * 培养计划的功能号（v6.3）。
+     *
+     * 注意和课表的 GNMKDM="N121601" 不一样：左菜单里「培养计划」是 N121606，
+     * 后端对课表那个编号不校验所以老代码能通，新接口一律按菜单真实编号写。
+     */
+    const val GN_PLAN = "N121606"
 
     /**
      * 一次完整的抓取会话。每个会话内部有状态（前缀 / __VIEWSTATE / cookie），
@@ -173,9 +185,25 @@ object ZfsoftClient {
          * 登录态失效时教务会 302 回登录页，这里统一抛 [ZfsoftException]，由调用方决定是
          * 整轮同步失败还是只丢这一页。
          */
-        fun fetchModuleHtml(studentId: String, name: String, path: String, gn: String): String {
+        fun fetchModuleHtml(
+            studentId: String,
+            name: String,
+            path: String,
+            gn: String,
+            /**
+             * 是否带 `xm=姓名` 参数。补考查询页（xbkkscx.aspx）实测不管带不带 xm 都会 302 到
+             * /zdy.htm?aspxerrorpath=/xbkkscx.aspx 的「ERROR - 系统繁忙」页（2026-11-30，
+             * 同一会话其它页都正常），所以那一页按可选页处理：不带 xm、失败不打扰用户。
+             */
+            includeName: Boolean = true,
+        ): String {
             val sid = percentEncode(studentId.trim())
-            val url = sitePath(path + "?xh=" + sid + "&xm=" + percentEncode(name) + "&gnmkdm=" + gn)
+            val query = if (includeName) {
+                path + "?xh=" + sid + "&xm=" + percentEncode(name) + "&gnmkdm=" + gn
+            } else {
+                path + "?xh=" + sid + "&gnmkdm=" + gn
+            }
+            val url = sitePath(query)
             val referer = sitePath("xs_main.aspx?xh=" + sid)
             val resp = get(url, referer = referer)
             if (resp.code in 300..399) throw ZfsoftException(SESSION_LOST)
@@ -183,8 +211,92 @@ object ZfsoftClient {
             if (html.contains("txtSecretCode") && html.contains("验证码")) {
                 throw ZfsoftException(SESSION_LOST)
             }
+            if (ZfsoftParser.isErrorPage(html)) throw ZfsoftException(ERROR_PAGE)
             if (html.isBlank()) throw ZfsoftException("页面返回了空内容")
+            // 排障用（Release 不打印）：某页解析不出东西时，先看这一页到底抓回了什么长度
+            if (Log.isLoggable(TAG, Log.DEBUG)) {
+                Log.d(TAG, path + " len=" + html.length + " grid=" + html.contains("DataGrid") +
+                    " dbgrid=" + html.contains("DBGrid"))
+                if (!html.contains("DataGrid") && !html.contains("DBGrid")) {
+                    Log.d(TAG, path + " head=" + html.take(500).replace('\n', ' '))
+                }
+            }
             return html
+        }
+
+        /** 培养计划页 HTML（v6.3）：默认只显示第 1 学期，要 POST 一次把学期改成「全部」才拿得全 */
+        fun fetchPlanHtml(studentId: String, name: String): String =
+            fetchQueryHtml(studentId, name, "pyjh.aspx", GN_PLAN) { html ->
+                mapOf(
+                    "nj" to selectedOption(html, "nj"),
+                    "xymc" to selectedOption(html, "xymc"),
+                    "zymc" to selectedOption(html, "zymc"),
+                    "xq" to "全部",
+                    "kcxz" to "全部",
+                    // 每页 300 条：整个专业的培养方案一般 20~80 条，一次拿完就不用翻页
+                    "dpDBGrid:txtChoosePage" to "1",
+                    "dpDBGrid:txtPageSize" to "300",
+                    "Button1" to "",
+                )
+            }
+
+        /**
+         * 抓「要先按条件查一次才出数据」的功能页（培养计划、空教室查询都是这种）。
+         *
+         * 流程：GET 页面拿 __VIEWSTATE → POST 回同一地址（带 [fields] 给的条件）→ 返回结果页 HTML。
+         * [fields] 拿到 GET 回来的 HTML，所以可以读页面里的当前选中值再决定提交什么。
+         */
+        fun fetchQueryHtml(
+            studentId: String,
+            name: String,
+            path: String,
+            gn: String,
+            fields: (html: String) -> Map<String, String>,
+        ): String {
+            val sid = percentEncode(studentId.trim())
+            val url = sitePath(path + "?xh=" + sid + "&xm=" + percentEncode(name) + "&gnmkdm=" + gn)
+            val referer = sitePath("xs_main.aspx?xh=" + sid)
+
+            val first = get(url, referer = referer)
+            if (first.code in 300..399) throw ZfsoftException(SESSION_LOST)
+            val firstHtml = first.text()
+            if (firstHtml.contains("txtSecretCode") && firstHtml.contains("验证码")) {
+                throw ZfsoftException(SESSION_LOST)
+            }
+            if (firstHtml.isBlank()) throw ZfsoftException("查询页返回了空内容，请重试")
+            if (ZfsoftParser.isErrorPage(firstHtml)) throw ZfsoftException(ERROR_PAGE)
+            val vs = findViewState(firstHtml)
+            if (vs.isBlank()) throw ZfsoftException("查询页没拿到表单令牌，请重试")
+
+            val pairs = listOf(
+                "__EVENTTARGET" to "",
+                "__EVENTARGUMENT" to "",
+                "__VIEWSTATE" to vs,
+            ) + fields(firstHtml).toList()
+            val resp = post(url, form(*pairs.toTypedArray()), referer = url)
+            if (resp.code in 300..399) throw ZfsoftException(SESSION_LOST)
+            val html = resp.text()
+            if (html.contains("txtSecretCode") && html.contains("验证码")) {
+                throw ZfsoftException(SESSION_LOST)
+            }
+            if (html.isBlank()) throw ZfsoftException("查询页返回了空内容，请重试")
+            if (ZfsoftParser.isErrorPage(html)) throw ZfsoftException(ERROR_PAGE)
+            return html
+        }
+
+        /** 从 `<select name=xxx>` 里取当前选中项的值；没有 selected 就取第一个 option */
+        private fun selectedOption(html: String, name: String): String {
+            val block = Regex(
+                """(?is)<select[^>]*\bname\s*=\s*["']?""" + Regex.escape(name) + """["']?[^>]*>(.*?)</select>""",
+            ).find(html)?.groupValues?.get(1) ?: return ""
+            val options = Regex("""(?is)<option[^>]*>""").findAll(block).map { it.value }.toList()
+            if (options.isEmpty()) return ""
+            fun valueOf(tag: String): String =
+                Regex("""\bvalue\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE)
+                    .find(tag)?.groupValues?.get(1).orEmpty()
+            val selectedRe = Regex("""\bselected\b""", RegexOption.IGNORE_CASE)
+            val picked = options.firstOrNull { selectedRe.containsMatchIn(it) }
+            return valueOf(picked ?: options.first())
         }
 
         // ---------------- 内部实现 ----------------

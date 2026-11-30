@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.EventBusy
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.Grading
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -67,12 +68,14 @@ import com.campusglass.edu.EduStore
 import com.campusglass.edu.EduSyncScreen
 import com.campusglass.edu.Exam
 import com.campusglass.edu.Grade
+import com.campusglass.edu.LevelExam
+import com.campusglass.edu.PlanCourse
 import com.campusglass.edu.PracticeCourse
 import com.campusglass.schedule.ScheduleScreen
 import com.campusglass.ui.glass.AcrylicCard
 
 /**
- * 学业页（v5.9）：课表 / 考试安排 / 成绩 / 实践课 / 调停课。
+ * 学业页（v5.9）：课表 / 考试安排 / 成绩 / 实践课 / 调停课 / 培养计划（v6.3）。
  *
  * 课表原本是底栏独立的一个 Tab，v5.9 并进来当第一段（用户要求：像「日常」那样分段，
  * 打开先看课表）。后四段来自上次手动同步的教务快照，所以顶部要显示「上次同步时间」——
@@ -84,6 +87,7 @@ object EduNav {
     const val SEG_GRADE = 2
     const val SEG_PRACTICE = 3
     const val SEG_ADJUST = 4
+    const val SEG_PLAN = 5
 
     /** 由外部（首页卡片、桌面小部件深链）指定进入时先显示哪一段，被消费一次即清空 */
     var pendingSegment: Int? = null
@@ -167,6 +171,7 @@ fun EduScreen(onBack: (() -> Unit)? = null) {
                 if (snap == null) "成绩" else "成绩 " + snap.grades.size,
                 if (snap == null) "实践" else "实践 " + snap.practice.size,
                 if (snap == null) "调停" else "调停 " + snap.adjusts.size,
+                if (snap == null) "培养" else "培养 " + snap.plan.size,
             ),
             selected = seg,
             onSelect = { seg = it },
@@ -191,6 +196,7 @@ fun EduScreen(onBack: (() -> Unit)? = null) {
                 EduNav.SEG_GRADE -> GradeList(snap)
                 EduNav.SEG_PRACTICE -> PracticeList(snap.practice)
                 EduNav.SEG_ADJUST -> AdjustList(snap.adjusts)
+                EduNav.SEG_PLAN -> PlanList(snap)
                 else -> ExamList(snap)
             }
         }
@@ -271,7 +277,7 @@ private fun EmptyState(onSync: () -> Unit) {
         Text("还没有教务数据", style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(6.dp))
         Text(
-            "点下面按钮登录一次教务，把考试、成绩、实践课和调停课读到本机。之后想看就点同步，只需要输验证码。",
+            "点下面按钮登录一次教务，把考试、成绩、实践课、调停课和培养计划读到本机。之后想看就点同步，只需要输验证码。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -286,7 +292,11 @@ private fun EmptyState(onSync: () -> Unit) {
 private fun ExamList(snapshot: EduSnapshot) {
     val upcoming = snapshot.upcomingExams()
     val past = snapshot.pastExams()
-    if (upcoming.isEmpty() && past.isEmpty()) {
+    // v6.3：补考安排与等级考试没有独立分段，跟期末考试一起放进「考试」段，
+    // 且只在有数据时才出现小节（大多数时候这两块是空的，固定占两节只会让人以为坏了）
+    val retakes = snapshot.retakes
+    val levels = snapshot.levels
+    if (upcoming.isEmpty() && past.isEmpty() && retakes.isEmpty() && levels.isEmpty()) {
         Placeholder(Icons.Filled.EventBusy, "教务里还没有考试安排")
         return
     }
@@ -297,6 +307,12 @@ private fun ExamList(snapshot: EduSnapshot) {
                         ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (retakes.isNotEmpty()) {
+            item { SectionTitle("补考安排") }
+            items(retakes, key = { "r-" + it.courseNo + it.timeText + it.course }) { e ->
+                ExamCard(e, highlight = true)
+            }
+        }
         if (upcoming.isNotEmpty()) {
             item { SectionTitle("即将到来") }
             items(upcoming, key = { "u-" + it.courseNo + it.timeText + it.course }) { e ->
@@ -307,6 +323,56 @@ private fun ExamList(snapshot: EduSnapshot) {
             item { SectionTitle("已结束") }
             items(past, key = { "p-" + it.courseNo + it.timeText + it.course }) { e ->
                 ExamCard(e, highlight = false)
+            }
+        }
+        if (levels.isNotEmpty()) {
+            item { SectionTitle("等级考试") }
+            items(levels, key = { "l-" + it.name + it.dateText + it.score }) { l ->
+                LevelRow(l)
+            }
+        }
+    }
+}
+
+/** 等级考试一行：名称 + 总分，副标题是学年学期/准考证/日期，有分项时再补一行 */
+@Composable
+private fun LevelRow(l: LevelExam) {
+    AcrylicCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    l.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                if (l.score.isNotBlank()) {
+                    Text(
+                        l.score,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            if (l.sub.isNotBlank()) {
+                Text(
+                    l.sub,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            val parts = listOf(
+                if (l.listen.isNotBlank()) "听力 " + l.listen else "",
+                if (l.read.isNotBlank()) "阅读 " + l.read else "",
+                if (l.write.isNotBlank()) "写作 " + l.write else "",
+                if (l.total.isNotBlank()) "综合 " + l.total else "",
+            ).filter { it.isNotBlank() }
+            if (parts.isNotEmpty()) {
+                Text(
+                    parts.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
@@ -549,6 +615,86 @@ private fun AdjustList(list: List<AdjustRecord>) {
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+// ---------------- 培养计划 ----------------
+
+@Composable
+private fun PlanList(snapshot: EduSnapshot) {
+    if (snapshot.plan.isEmpty()) {
+        Placeholder(Icons.AutoMirrored.Filled.MenuBook, "教务里没有培养计划数据")
+        return
+    }
+    val groups = snapshot.planByTerm()
+    LazyColumn(
+        contentPadding = PaddingValues(
+                            start = 16.dp, end = 16.dp, top = 4.dp,
+                            bottom = bottomBarPadding,
+                        ),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            AcrylicCard(Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StatCell("计划课程", snapshot.plan.size.toString(), Modifier.weight(1f))
+                    StatCell("计划总学分", trimNum(snapshot.planCredits), Modifier.weight(1f))
+                    StatCell("学期数", groups.count { it.first > 0 }.toString(), Modifier.weight(1f))
+                }
+            }
+        }
+        item {
+            Text(
+                "培养计划是培养方案规定的课程大纲，不是已修记录。学期是「建议修读学期」，实际开课以课表为准。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        groups.forEach { (term, list) ->
+            item(key = "plan-term-" + term) {
+                SectionTitle(
+                    (if (term <= 0) "未标注学期" else "第 " + term + " 学期") + " · " + list.size + " 门",
+                )
+            }
+            items(list, key = { "plan-" + it.code + it.name }) { p -> PlanRow(p) }
+        }
+    }
+}
+
+@Composable
+private fun PlanRow(p: PlanCourse) {
+    AcrylicCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    p.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                if (p.credit > 0) {
+                    Text(
+                        trimNum(p.credit) + " 学分",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            val meta = listOf(
+                p.nature,
+                p.assess,
+                if (p.hours.isNotBlank()) "周学时 " + p.hours else "",
+                if (p.weeks.isNotBlank()) p.weeks.trimStart('0').ifBlank { "0" } + " 周" else "",
+                p.category,
+            ).filter { it.isNotBlank() }
+            if (meta.isNotEmpty()) {
+                Text(
+                    meta.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
