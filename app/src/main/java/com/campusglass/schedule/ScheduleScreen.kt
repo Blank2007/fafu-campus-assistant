@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import com.campusglass.ui.motion.LocalBottomBarInset
+import com.campusglass.ui.motion.bottomBarPadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -125,7 +125,7 @@ fun ScheduleScreen() {
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                         start = 16.dp, end = 16.dp, top = 8.dp,
-                        bottom = 16.dp + LocalBottomBarInset.current,
+                        bottom = bottomBarPadding,
                     ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -279,10 +279,11 @@ fun ScheduleScreen() {
 
         Column(
             // v5.9.4：底栏改成常驻的悬浮玻璃条后，FAB 原来贴着屏幕底边会被它整块盖住。
-            // 这里把手动留白抬到底栏之上（面板约 66dp + 外层 10dp + 呼吸位）。
+            // v6.2：留白不再写死 96dp，改用 bottomBarPadding（底栏实测高度 + 呼吸位），
+            // 三键导航 / 手势条 / 大字号机型都自动对得上。
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 96.dp),
+                .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = bottomBarPadding),
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

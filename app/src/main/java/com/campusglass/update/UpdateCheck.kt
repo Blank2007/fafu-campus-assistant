@@ -84,8 +84,10 @@ fun checkUpdate(): UpdateCheck {
                 latest.isBlank() -> UpdateCheck("没获取到版本信息，请稍后再试", null)
                 cmp <= 0 -> UpdateCheck("已是最新版本（v$current）✅", null)
                 else -> UpdateCheck(
-                    "发现新版本 v$latest（当前 v$current）！选一种方式更新" +
-                        if (body.isNotBlank()) "\n\n📋 更新日志：\n" + body.take(800) else "",
+                    "发现新版本 v$latest（当前 v$current）" +
+                        // v6.2：发布说明是 markdown（含 "## "、"**"、"|" 表格），原样塞进弹窗会满屏
+                        // 星号和竖线，读不成句。这里只做去标记的轻量净化，正文一字不删。
+                        if (body.isNotBlank()) "\n\n📋 更新日志：\n" + plainNotes(body).take(800) else "",
                     latest,
                     assetUrl,
                     assetName,
@@ -93,9 +95,50 @@ fun checkUpdate(): UpdateCheck {
                     sigUrl,
                 )
             }
-        }.onFailure { lastErr = it.message ?: "网络异常" }
+        }.onFailure {
+            // v6.2：区分失败原因，用户才知道是自己网络的事还是 App 的事
+            lastErr = when (it) {
+                is java.net.UnknownHostException ->
+                    "连不上 GitHub（域名解析失败，可能需要用代理或换网络）"
+                is java.net.SocketTimeoutException -> "连接 GitHub 超时"
+                else -> it.message ?: "网络异常"
+            }
+        }
     }
     return UpdateCheck("检查失败：$lastErr（可能是网络不畅，可直接点「浏览器下载」查看）", null)
+}
+
+/** v6.2：「## 更新内容」区块（发版时写给用户看的那段） */
+private val USER_BLOCK_RE = Regex("(?ms)^##[ \\t]*更新内容[ \\t]*$(.*?)(?=^##[ \\t]|\\z)")
+
+/**
+ * v6.2：取发布说明里的「正文日志」，并去掉 markdown 标记。
+ *
+ * 两件事，都是为了检查更新弹窗能读：
+ * 1. 发布日志的开头是一段元信息 —— 版本号、日期、上一版、签名证书 SHA-256、APK 大小与哈希、
+ *    Ed25519 签名哈希。这段对用户没有意义（用户原话：只要体现日志就行，版本号/签名别写），
+ *    所以从第一个二级标题（「## 一、这一版做了什么」）起截取，前面整段丢掉。
+ *    若发布说明本来就没有二级标题（旧版就一句话），则原样保留。
+ * 2. GitHub 的 body 是 markdown：标题有 "#"、加粗有 "**"、列表有 "- "、表格用 "|"。
+ *    直接摆进 AlertDialog 像乱码，这里把标记换成正常排版，文字一个不删。
+ */
+internal fun plainNotes(md: String): String {
+    // v6.2：优先只取「## 更新内容」这一段 —— 发版时会在发布说明中间写一段给用户看的人话
+    // （「修好了滑到底被挡住」「新增了什么功能」那种），这段前后都是给开发者看的细节。
+    val userBlock = USER_BLOCK_RE.find(md)?.groupValues?.get(1)
+    // 旧版本的发布说明没有这一段，退回正文：从第一个 "## " / "### " 二级标题开始取；没有就整段用
+    val bodyOnly = userBlock
+        ?: Regex("(?m)^#{2,3}\\s").find(md)?.let { md.substring(it.range.first) }
+        ?: md
+    return bodyOnly
+        .replace(Regex("(?m)^\\s{0,3}#{1,6}\\s*"), "")     // 标题井号
+        .replace(Regex("(?m)^\\s*[-*+]\\s+"), "· ")          // 列表符号
+        .replace(Regex("(?m)^\\s*\\d+\\.\\s+"), "· ")      // 有序列表 1. 2.
+        .replace(Regex("(?m)^\\s*[-—]{3,}\\s*$"), "")          // 分隔线 ---
+        .replace("|", " ")                                    // 表格竖线
+        .replace("**", "").replace("__", "").replace("`", "")    // 加粗/代码
+        .replace(Regex("\\n{3,}"), "\\n\\n")               // 多余空行
+        .trim()
 }
 
 /** SET-4：把版本串拆成数字段，用于比较（兼容 3.2 / v3.2.0 / 3.2.zilyf） */

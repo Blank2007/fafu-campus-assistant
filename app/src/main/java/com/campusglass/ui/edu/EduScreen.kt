@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import com.campusglass.ui.motion.LocalBottomBarInset
+import com.campusglass.ui.motion.bottomBarPadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -293,7 +293,7 @@ private fun ExamList(snapshot: EduSnapshot) {
     LazyColumn(
         contentPadding = PaddingValues(
                             start = 16.dp, end = 16.dp, top = 4.dp,
-                            bottom = 16.dp + LocalBottomBarInset.current,
+                            bottom = bottomBarPadding,
                         ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -368,7 +368,7 @@ private fun GradeList(snapshot: EduSnapshot) {
     LazyColumn(
         contentPadding = PaddingValues(
                             start = 16.dp, end = 16.dp, top = 4.dp,
-                            bottom = 16.dp + LocalBottomBarInset.current,
+                            bottom = bottomBarPadding,
                         ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -459,7 +459,7 @@ private fun PracticeList(list: List<PracticeCourse>) {
     LazyColumn(
         contentPadding = PaddingValues(
                             start = 16.dp, end = 16.dp, top = 4.dp,
-                            bottom = 16.dp + LocalBottomBarInset.current,
+                            bottom = bottomBarPadding,
                         ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -505,7 +505,7 @@ private fun AdjustList(list: List<AdjustRecord>) {
     LazyColumn(
         contentPadding = PaddingValues(
                             start = 16.dp, end = 16.dp, top = 4.dp,
-                            bottom = 16.dp + LocalBottomBarInset.current,
+                            bottom = bottomBarPadding,
                         ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {

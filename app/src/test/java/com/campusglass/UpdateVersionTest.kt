@@ -1,6 +1,7 @@
 package com.campusglass
 
 import com.campusglass.update.compareVersion
+import com.campusglass.update.plainNotes
 import com.campusglass.update.verParts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -46,6 +47,75 @@ class UpdateVersionTest {
         assertTrue(cmp("5", "4.17") > 0)
         assertTrue(cmp("4.17.1", "4.17") > 0)
         assertEquals(0, cmp("4.17.0.0", "4.17"))
+    }
+
+    /** v6.2：发布说明的 markdown 去标记（检查更新弹窗里直接显示，带符号像乱码） */
+    @Test
+    fun plainNotes_stripsMarkdownButKeepsText() {
+        val md = """
+            # 农小助 v6.1 发布日志
+
+            - 版本：**v6.1**（versionCode 95）
+            - 签名证书 SHA-256：`2ee0d89844de3ab277b9d22928f6b793fc4d08436dfd8d915ebe44bc69bcbbb9`
+
+            ---
+
+            ## v6.1（2026-11-30）
+
+            **重要**：滚到底不被底栏挡住。
+
+            - 底部留白改成量出来的
+            - 密码框拉起系统安全键盘
+
+            | 项目 | 说明 |
+            | --- | --- |
+            | 版本 | 6.0 → 6.1 |
+        """.trimIndent()
+        val p = plainNotes(md)
+        // 用户要求：只留日志正文，版本号/日期/签名指纹这些元信息不要出现在弹窗里
+        assertTrue("got:[$p]", p.startsWith("v6.1（2026-11-30）"))
+        assertTrue("got:[$p]", !p.contains("versionCode") && !p.contains("签名证书"))
+        assertTrue(p.contains("重要：滚到底不被底栏挡住"))       // 加粗星号去掉
+        assertTrue(p.contains("· 底部留白改成量出来的"))          // 无序列表变中点
+        assertTrue("got:[$p]", p.contains("6.0 → 6.1") && p.contains("版本"))   // 表格竖线变空格，文字不丢
+        assertTrue(!p.contains("**") && !p.contains("#") && !p.contains("|"))
+        assertTrue(!p.contains("\n\n\n"))                     // 多余空行合并
+    }
+
+    /**
+     * v6.2：发布说明里写了「## 更新内容」区块时，只取这一段。
+     * 发版说明的前后都是给开发者看的细节（文件级改动、性能数字），用户看不进去。
+     */
+    @Test
+    fun plainNotes_prefersUserFacingBlock() {
+        val md = """
+            # 农小助 v6.2 发布日志
+
+            - 版本：**v6.2**（versionCode 96）
+
+            ## 更新内容
+
+            - 修好了页面滑到最底时最后一行被底栏挡住的问题
+            - 登录教务系统时密码框会调起系统的密码键盘
+
+            ## 开发备注
+
+            - bottomBarPadding 改成量出来的高度
+            - LocalBottomBarInset 由 MainActivity 下发
+        """.trimIndent()
+        val p = plainNotes(md)
+        assertTrue("got:[$p]", p.contains("修好了页面滑到最底时最后一行被底栏挡住的问题"))
+        assertTrue("got:[$p]", p.contains("密码框会调起系统的密码键盘"))
+        assertTrue("got:[$p]", !p.contains("bottomBarPadding"))
+        assertTrue("got:[$p]", !p.contains("LocalBottomBarInset"))
+        assertTrue("got:[$p]", !p.contains("versionCode"))
+    }
+
+    /** 空串与纯符号不能崩，也不能变成一串空白 */
+    @Test
+    fun plainNotes_handlesEmptyAndSymbolsOnly() {
+        assertEquals("", plainNotes(""))
+        assertEquals("", plainNotes("   \n\n  ").trim())
     }
 
     @Test

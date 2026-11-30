@@ -61,6 +61,7 @@ import com.campusglass.schedule.ScheduleStore
 import com.campusglass.schedule.ZfCredentials
 import com.campusglass.schedule.ZfsoftClient
 import com.campusglass.schedule.ZfsoftException
+import com.campusglass.ui.motion.bottomBarPadding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -246,7 +247,12 @@ private fun SyncBody(onSynced: (EduSnapshot) -> Unit) {
     }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            // v6.2：同步页是全屏二级页，底栏照样盖在它下面；底部留白必须让出玻璃条高度，
+            // 否则「同步」按钮滚到底会被遮住一半。
+            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomBarPadding),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
@@ -411,7 +417,12 @@ private fun SyncDone(
     onAgain: () -> Unit,
 ) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            // v6.2：同步页是全屏二级页，底栏照样盖在它下面；底部留白必须让出玻璃条高度，
+            // 否则「同步」按钮滚到底会被遮住一半。
+            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomBarPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("同步完成", style = MaterialTheme.typography.titleMedium)

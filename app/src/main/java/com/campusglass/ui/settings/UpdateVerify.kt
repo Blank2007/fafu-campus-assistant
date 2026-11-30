@@ -2,6 +2,7 @@ package com.campusglass.ui.settings
 
 import android.util.Base64
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * B-2（审查 v4.10）：更新包 Ed25519 验签——把信任根锚定在 APK 内部。
@@ -22,6 +23,11 @@ import java.io.File
  * 列表**只增不减**，且**首项永远是当前发布私钥对应的公钥**；
  * 删除任何一项，都会让仍内置该公钥的历史版本用户失去直接安装能力。
  * ---------------------------------------------------------------------------
+ * v6.2：改为自带的纯 Kotlin 验签（Ed25519.kt）。
+ * 原因：Android 系统里没有能用的 Ed25519 KeyFactory——实测 API 35 上
+ * KeyFactory/Ed25519 只有 AndroidKeyStore 一个 provider，它不接受 X.509 公钥字节，
+ * 必抛 InvalidKeySpecException，于是验签**恒为 false**，「直接下载安装」从 v4.11 起
+ * 在真机上就一直是失败的（用户只能走浏览器下载）。改用自带实现后与平台无关。
  */
 object UpdateVerify {
 
@@ -30,13 +36,14 @@ object UpdateVerify {
      * 首项 = 当前发布私钥对应公钥（与 .handover-secrets/update_signing.pub 一致）。
      */
     private val KEYS_B64: List<String> = listOf(
-        // 主密钥（v4.11 起启用，当前发布用）
+        // 主密钥（v4.11 起启用，当前发布用；Ed25519 密钥自 v5.x 起未变）
         "MCowBQYDK2VwAyEAf9u2UmXTsjq9rbkkNFQ+Vbjt0kGMJHZwujtWM4f0l/w=",
         // 轮换预留位：如需换密钥，把新公钥追加到这里（详见上方轮换说明）
     )
 
     /** 任一内置公钥验签通过即视为合法（支持密钥轮换的过渡期） */
     fun verifyEd25519(apk: File, sig: ByteArray): Boolean {
+        if (sig.size != 64) return false
         for (b64 in KEYS_B64) {
             if (verifyWith(b64, apk, sig)) return true
         }
@@ -44,20 +51,22 @@ object UpdateVerify {
     }
 
     private fun verifyWith(pubKeyB64: String, apk: File, sig: ByteArray): Boolean = runCatching {
-        val pub = java.security.KeyFactory.getInstance("Ed25519")
-            .generatePublic(
-                java.security.spec.X509EncodedKeySpec(Base64.decode(pubKeyB64, Base64.DEFAULT))
-            )
-        val v = java.security.Signature.getInstance("Ed25519")
-        v.initVerify(pub)
+        val spki = Base64.decode(pubKeyB64, Base64.DEFAULT)
+        // SPKI DER 的最后 32 字节就是原始公钥（前 12 字节是 302a300506032b6570032100 这类固定头）
+        if (spki.size < 32) return false
+        val raw = spki.copyOfRange(spki.size - 32, spki.size)
+        // h = SHA-512(R || A || M)，M 是 APK 全文，分块喂避免整读
+        val md = MessageDigest.getInstance("SHA-512")
+        md.update(sig, 0, 32)
+        md.update(raw)
         apk.inputStream().use { input ->
             val buf = ByteArray(64 * 1024)
             while (true) {
                 val n = input.read(buf)
                 if (n <= 0) break
-                v.update(buf, 0, n)          // 分块 update，避免大文件整读
+                md.update(buf, 0, n)
             }
         }
-        v.verify(sig)
+        Ed25519.verify(raw, sig, md.digest())
     }.getOrDefault(false)
 }

@@ -270,9 +270,12 @@ fun CampusGlassApp() {
                     Box(
                             Modifier
                                 .fillMaxWidth()
+                                // v6.2：量高度必须挂在**最外层**。原来挂在 padding/windowInsetsPadding 之后，
+                                // 量到的是玻璃面板自身的高度（约 66dp），漏掉外层 10dp 与导航栏 inset，
+                                // 三键导航的真机上少算近 60dp，滚到底最后一行照样被盖住。
+                                .onSizeChanged { barHeightPx = it.height }
                                 .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-                                .padding(start = 18.dp, end = 18.dp, bottom = 10.dp)
-                                .onSizeChanged { barHeightPx = it.height },
+                                .padding(start = 18.dp, end = 18.dp, bottom = 10.dp),
                             contentAlignment = Alignment.BottomCenter,
                         ) {
                             // v5.6：液态玻璃底栏（Kyant0/AndroidLiquidGlass，酷安同款）

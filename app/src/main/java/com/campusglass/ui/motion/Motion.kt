@@ -192,11 +192,26 @@ val LocalTabActive = androidx.compose.runtime.compositionLocalOf { true }
  * 对 Scaffold body 只吃顶部 inset 的说明）。代价是 Scaffold 不再替内容留出底部空间 ——
  * 列表滚到最底下时，最后一项会正好藏在玻璃条后面。
  *
- * 所以页面里凡是可滚动容器（LazyColumn 的 contentPadding、Column 的 verticalScroll padding），
- * 底部留白都要写成 `16.dp + LocalBottomBarInset.current`，别写死数字：
- * 底栏高度跟着导航栏手势条、字体缩放、动效设置一起变，硬编码迟早对不上。
+ * 这个值由 MainActivity 在**底栏最外层**量出来（含导航栏 inset、含面板外留白），
+ * 所以它是「从屏幕底边到玻璃面板上沿」的真实高度，不同导航方式（手势条 / 三键导航）自动不同。
+ *
+ * v6.2：页面不要再自己写 `16.dp + LocalBottomBarInset.current`，统一用 [bottomBarPadding]。
+ * 呼吸间距只有一处定义，且底栏高度始终是量出来的 —— 任何机型都不靠猜。
  */
 val LocalBottomBarInset = androidx.compose.runtime.compositionLocalOf { androidx.compose.ui.unit.Dp(0f) }
+
+/** 内容与玻璃面板之间留的呼吸距离（全应用唯一一处，别在页面里再写数字） */
+private val BottomBarBreath = androidx.compose.ui.unit.Dp(16f)
+
+/**
+ * 可滚动容器的底部内边距（v6.2）。
+ *
+ * 用法：`contentPadding = PaddingValues(bottom = bottomBarPadding)`，
+ * 或 `Modifier.verticalScroll(...).padding(bottom = bottomBarPadding)`。
+ * 滚动到底时最后一行正好落在玻璃面板上方，任何机型、任何导航方式都成立。
+ */
+val bottomBarPadding: androidx.compose.ui.unit.Dp
+    @Composable get() = LocalBottomBarInset.current + BottomBarBreath
 
 /** 默认令牌（无 Provider 时的兜底，等价于「标准」档） */
 val DefaultMotionSpec: MotionSpec = buildMotionSpec()

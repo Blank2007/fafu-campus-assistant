@@ -68,7 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import com.campusglass.ui.motion.LocalBottomBarInset
+import com.campusglass.ui.motion.bottomBarPadding
 import com.campusglass.ui.motion.pressable
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
@@ -110,6 +110,7 @@ private val credits = listOf(
 )
 
 private val changelog = listOf(
+    "v6.2 · 2026-11-30" to "修好 App 内「直接下载安装」+ 断点续传 + 更新日志只说人话：① 这条是真 bug——App 内自动更新从 v4.11 起其实是坏的，下载完成后永远提示「签名验证没通过」，根因是旧代码用系统的 Ed25519 KeyFactory 从公钥字节造公钥，而 Android 上这个 KeyFactory 只有 AndroidKeyStore 一家实现、不接受外部公钥，必抛异常；现改为 App 自带的纯 Kotlin 验签（逻辑与 RFC 8032 一致），发布密钥与 .apk.sig 格式都没变；② 下载中断可以接着下（按 Range 续传，最多重试 3 次，已下完整的包只补下签名），不再从 0% 重来；③ 更新日志只取「更新内容」部分并去掉 markdown 标记，网络失败原因分开提示，弹窗按钮不再重复；④ 版号 6.1 → 6.2",
     "v6.1 · 2026-11-30" to "滚动到底不再被底栏挡住 + 教务密码拉起系统安全键盘：① 底部留白改成「量出来的」——底栏把自己的实际高度（含手机底部手势条）报给页面，各页面滚到底的最后一行都完整露在玻璃条上方（v6.0 为了让内容从玻璃下面穿过去去掉了预留高度，结果设置页的致谢永远被压住，这版补上）；② 登录教务时的密码框声明了密码输入类型，点上去由系统接管输入（小米/华为/vivo 的安全键盘只认这个标志位，之前弹出来的是普通文本键盘）；③ 版号 6.0 → 6.1，其余功能与 v6.0 相同",
     "v6.0 · 2026-11-30" to "改名「农小助」+ 换成真正的正式签名 + 新增学业页 + 底栏液态玻璃返工 + 切页面不再卡：① 应用改名「农小助」（包名不变，仍是 com.campusglass），桌面图标下的名字终于能显示全；② APK 签名从「复用 debug 密钥」换成专门生成的正式密钥（RSA 4096、有效期 30 年），所以这一版必须卸载旧版再装（Android 不允许签名不同的包覆盖安装），卸载会清空本机课表等数据——这是补上技术债 A-1 的代价，之后就能正常覆盖升级；App 内自动更新的 Ed25519 验签密钥没动，以后仍可一键更新；③ 新增「学业」页：一次登录教务，同步考试安排（含考场座位与倒计时）、成绩与绩点（加权绩点/已修学分，等级制成绩也计学分）、实践课（军训等没有固定节次的课）、调停补课通知，全部离线可看；验证码放大显示，账号密码默认不保存；④ 课表并进「学业」成为第一个分段，底栏改成 首页/学业/日常/设置 四项，页面状态切走再回来还在；⑤ 首页学业卡按当前时间智能显示「下一节课」（含还有多久上课）和「最近考试」，每 30 秒自己走表；⑥ 删掉不稳定的快递查询，改成淘宝/菜鸟/拼多多取件身份码直达；公交与取件合成「日常」模块；⑦ 液态玻璃返工：内容区不再给底栏预留高度，滚动内容真的从玻璃下面穿过去（旧版是假玻璃，背后永远纯色）；选中胶囊加大到 50dp 并加深，按住时再放大 12%；⑧ 切页面卡顿根治：页面切过一次就常驻内存，不再每次重建（99 分位帧时 113ms→26ms，慢帧 22%→1.7%），看不见的页面也不再抢返回键；⑨ 整体动效放慢一档（切页 440ms、弹簧更软），「减少动效」仍可压回 110ms 级别",
     "v5.8.nmyx · 2026-11-23" to "教务课表导入修对了：① 默认作息换成学校官方那张表——45 分钟一节、一天 12 节（旧版是按 40 分钟估的 11 节，且漏了第 2、3 节之间 09:35-09:55 的课间），老用户若没自己改过作息会自动换新；② 上课时段不再错位——旧解析器按表头列号猜星期、按行序猜节次，而正方课表页大量用 rowspan/colspan 合并单元格、列号与星期对不上，现改为以「周四第1,2节{第7-8周}」这一行为锚解析，实测本校课表 41 时段 / 8 门课全对（旧版错报成 60 / 25）；③ 验证码按整数倍放大显示、保留原色不二值化（二值化会把 6 看成 J、k 看成 x），输入框也不再吞掉符号；④ 登录失败原因会显示在按钮下方（旧版换验证码时把提示一起清空了），并修掉金山学院地址少一个斜杠的拼接 bug。",
@@ -239,7 +240,7 @@ fun SettingsScreen() {
             .padding(horizontal = 16.dp),
         // v6.1：底栏是悬浮玻璃条，内容会从它下面滑过 —— 底部必须自己留出它的高度，
         // 否则最后一张卡（关于/致谢）永远藏在玻璃后面。
-        contentPadding = PaddingValues(bottom = 16.dp + LocalBottomBarInset.current),
+        contentPadding = PaddingValues(bottom = bottomBarPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { ScreenHeader("设置") }
@@ -1058,7 +1059,7 @@ fun ChangelogPage(onClose: () -> Unit) {
                     Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = 16.dp, end = 16.dp, top = 12.dp,
-                        bottom = 16.dp + LocalBottomBarInset.current,
+                        bottom = bottomBarPadding,
                     ),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -1257,48 +1258,48 @@ fun UpdateDialog(onDismiss: () -> Unit, prefetched: UpdateCheck? = null) {
                                             val dir = java.io.File(
                                                 context.getExternalFilesDir(null), "updates"
                                             ).apply { mkdirs() }
-                                            dir.listFiles()?.forEach { it.delete() }        // U6
                                             val file = java.io.File(dir, name)
-                                            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-                                            conn.connectTimeout = 15_000
-                                            conn.readTimeout = 20_000                        // U4：读超时压到 20s
-                                            val total = conn.contentLengthLong
-                                            conn.inputStream.use { input ->
-                                                file.outputStream().use { out ->
-                                                    val buf = ByteArray(64 * 1024)
-                                                    var done = 0L
-                                                    while (true) {
-                                                        val n = input.read(buf)
-                                                        if (n <= 0) break
-                                                        out.write(buf, 0, n)
-                                                        done += n
-                                                        if (total > 0) {
-                                                            dlInfo = "正在下载 v$tag… ${(done * 100 / total).toInt()}%"
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            conn.disconnect()
                                             // U1：sha256 + 包名校验（B-2：无指纹一律拒绝）
                                             // 说明：c.sha256 已由上方「无校验信息则禁用直接安装」的守卫保证非空，
                                             //       此处不再重复判空（原 `expect == null ||` 恒为 false，编译器已告警）
                                             val expect = c.sha256
+                                            // v6.2：不再每次清空整个目录 —— 同名包留着，断线后重试可以续传。
+                                            // （原来一次超时就把 2MB 半成品扔掉、下次从头再来，国内直连 GitHub
+                                            //   几乎必然在同一进度再次断掉，用户看到的是"永远下不完"。）
+                                            dir.listFiles()?.forEach { if (it.name != name) it.delete() }
+                                            // v6.2：本地已是完整的同一个包（上次下载成功、只卡在签名）→ 不重下
+                                            val complete = file.exists() && file.length() > 0 &&
+                                                sha256Of(file).equals(expect, ignoreCase = true)
+                                            if (complete) {
+                                                dlInfo = "安装包已在本地，正在校验…"
+                                            } else {
+                                                downloadWithResume(url, file) { done, total ->
+                                                    dlInfo = if (total > 0) {
+                                                        "正在下载 v$tag… ${(done * 100 / total).toInt()}%"
+                                                    } else {
+                                                        "正在下载 v$tag…（已下 ${done / 1024} KB，正在续传）"
+                                                    }
+                                                }
+                                            }
                                             if (!sha256Of(file).equals(expect, ignoreCase = true)) {
                                                 file.delete()
                                                 return@runCatching null to "校验失败：文件指纹不匹配，已删除（可去浏览器下载）"
                                             }
                                             // B-2：Ed25519 验签（信任根=应用内置公钥，防发布渠道被篡改）
-                                            val sigOk = runCatching {
-                                                val sigConn = java.net.URL(c.sigUrl).openConnection() as java.net.HttpURLConnection
-                                                sigConn.connectTimeout = 15_000
-                                                sigConn.readTimeout = 15_000
-                                                val sigBytes = sigConn.inputStream.use { it.readBytes() }
-                                                sigConn.disconnect()
-                                                UpdateVerify.verifyEd25519(file, sigBytes)
-                                            }.getOrDefault(false)
+                                            // v6.2：签名要单独下一次。下不到 ≠ 验不过 —— 网络失败保留安装包，
+                                            //        下次点「直接下载安装」会跳过下载、只补下签名。
+                                            dlInfo = "安装包校验通过，正在下载签名…"
+                                            val sigBytes = fetchSigBytes(c.sigUrl)
+                                            if (sigBytes == null) {
+                                                return@runCatching null to
+                                                    "签名文件没下下来（网络不畅），安装包已保存 —— 再点一次「直接下载安装」只补下签名"
+                                            }
+                                            val sigOk = runCatching { UpdateVerify.verifyEd25519(file, sigBytes) }
+                                                .getOrDefault(false)
                                             if (!sigOk) {
                                                 file.delete()
-                                                return@runCatching null to "校验失败：Ed25519 签名验证未通过，已删除（可去浏览器下载）"
+                                                return@runCatching null to
+                                                    "签名验证没通过（安装包可能在下载途中损坏），已删除，请重下一次或走浏览器下载"
                                             }
                                             val pkgOk = runCatching {
                                                 @Suppress("DEPRECATION")
@@ -1311,7 +1312,9 @@ fun UpdateDialog(onDismiss: () -> Unit, prefetched: UpdateCheck? = null) {
                                                 return@runCatching null to "校验失败：安装包不是本应用，已删除"
                                             }
                                             file to ""
-                                        }.getOrElse { null to "下载失败：网络异常" }
+                                        }.getOrElse {
+                                            null to "下载失败：${it.message ?: "网络异常"}（再点一次会接着已下载的部分续传）"
+                                        }
                                       }
                                     }
                                     } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1351,13 +1354,119 @@ fun UpdateDialog(onDismiss: () -> Unit, prefetched: UpdateCheck? = null) {
             }
         },
         dismissButton = {
-            if (!downloading) TextButton(onClick = onDismiss) { Text("取消") }
+            // v6.2：只在「正在检查」时给取消。原来这里无条件显示「取消」，
+            // 而 confirmButton 在「已是最新」分支里已有「关闭」、「发现新版」分支里已有「以后再说」——
+            // 三个按钮并排出现「取消 / 全部日志 / 关闭」，取消和关闭是同义重复。
+            // v6.2：「发现新版」态把关闭入口放在 dismissButton —— 挤在 confirmButton 的 Row 里
+            // 三个按钮会横向溢出（模拟器实测「以后再说」被压成竖排单字、几乎点不到）。
+            when {
+                checking -> TextButton(onClick = onDismiss) { Text("取消") }
+                !downloading && check?.newTag != null ->
+                    TextButton(onClick = onDismiss) { Text("以后再说") }
+            }
         },
     )
 
     // 二级页面：叠在检查更新弹窗之上（后声明 → 后加入窗口 → 显示在上层），
     // 关掉后仍回到弹窗，不会丢失刚才的检查结果
     if (showAllLog) ChangelogPage(onClose = { showAllLog = false })
+}
+
+/**
+ * v6.2：带断点续传与自动重试的下载。
+ *
+ * 起因（模拟器实测）：国内直连 GitHub 的资产 CDN 很不稳，3.2MB 的包下到 67% 就 readTimeout；
+ * 旧实现一次失败即作废、重试从头开始，于是每次都在同一个位置断，用户以为「检查更新坏了」。
+ *
+ * 现在失败最多重试 3 次，每次用 Range 从已有字节处续传；服务端不支持 Range（返回 200）时
+ * 自动退回整包重下。文件完整性交给上层的 SHA-256 + Ed25519 校验兜底 —— 残缺包过不了校验
+ * 会被删掉，所以这里不追求下载本身"看起来正确"。
+ *
+ * 阻塞函数，调用点已经在 Dispatchers.IO 里。
+ */
+private fun downloadWithResume(
+    url: String,
+    file: java.io.File,
+    onProgress: (done: Long, total: Long) -> Unit,
+) {
+    var lastErr: Throwable? = null
+    for (attempt in 0 until 3) {
+        try {
+            val have = if (file.exists()) file.length() else 0L
+            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 25_000
+            if (have > 0) conn.setRequestProperty("Range", "bytes=$have-")
+            val code = conn.responseCode
+            if (code == 416) {
+                // 本地文件的字节数已经不小于服务端（上次其实下完了、只是没校验过），
+                // 续传点越界会被服务端拒绝，这里清空重来
+                conn.disconnect()
+                file.delete()
+                throw java.io.IOException("续传点越界，已清空重下")
+            }
+            if (code != 200 && code != 206) {
+                conn.disconnect()
+                throw java.io.IOException("HTTP $code")
+            }
+            // 206 = 服务端接受 Range，从 have 处接着写；200 = 从头给，已下的部分作废
+            val resume = code == 206 && have > 0
+            val already = if (resume) have else 0L
+            val bodyLen = conn.contentLengthLong          // 206 时是剩余长度
+            val total = if (resume && bodyLen > 0) already + bodyLen else bodyLen
+            java.io.FileOutputStream(file, resume).use { out ->
+                conn.inputStream.use { input ->
+                    val buf = ByteArray(64 * 1024)
+                    var done = already
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        done += n
+                        onProgress(done, total)
+                    }
+                }
+            }
+            conn.disconnect()
+            // 总量已知但拿到的字节不够：当作中断，交给下一轮续传
+            if (total > 0 && file.length() < total) {
+                throw java.io.IOException("连接中断，已下载 ${file.length()}/$total")
+            }
+            return
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e                                       // 用户点了「取消下载」，必须冒泡
+        } catch (e: Throwable) {
+            lastErr = e
+            if (attempt < 2) onProgress(file.length(), -1L)   // 负数总量 = 上层显示「正在续传」
+        }
+    }
+    throw lastErr ?: java.io.IOException("网络异常")
+}
+
+/**
+ * v6.2：下载签名文件（.sig，64 字节）。
+ *
+ * 国内直连 GitHub 的 release 资产 CDN 握手极慢，模拟器实测 15 秒超时不够；这里 30 秒 + 两次重试，
+ * 并且**把「下不到」和「验不过」分开报** —— 旧实现把网络失败也吞成 false，
+ * 用户看到的是「Ed25519 签名验证未通过」，等于告诉他安装包被篡改了。
+ * 返回 null 表示网络没拿到（调用方保留已下载的安装包，下次点重试只补下签名）。
+ */
+private fun fetchSigBytes(url: String, attempts: Int = 2): ByteArray? {
+    repeat(attempts) {
+        try {
+            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = 30_000
+            conn.readTimeout = 30_000
+            conn.setRequestProperty("User-Agent", "CampusGlass-Update")
+            val code = conn.responseCode
+            val bytes = if (code == 200) conn.inputStream.use { it.readBytes() } else null
+            conn.disconnect()
+            if (bytes != null && bytes.isNotEmpty()) return bytes
+        } catch (_: Throwable) {
+            // 网络问题：留给下一次重试，最终返回 null 由调用方给出「签名没下下来」的提示
+        }
+    }
+    return null
 }
 
 /** U1：文件 sha256 */
