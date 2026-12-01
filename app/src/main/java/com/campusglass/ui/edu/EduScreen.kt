@@ -1,6 +1,7 @@
 package com.campusglass.ui.edu
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -61,12 +62,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.campusglass.edu.AdjustRecord
 import com.campusglass.edu.CustomExam
 import com.campusglass.edu.CustomExamStore
@@ -123,6 +126,10 @@ fun EduScreen(onBack: (() -> Unit)? = null) {
     var seg by rememberSaveable { mutableIntStateOf(EduNav.pendingSegment ?: EduNav.SEG_SCHEDULE) }
     // 深链指定的段只用一次：否则用户切到别的段、再离开再回来又会被拽回去
     LaunchedEffect(Unit) { EduNav.pendingSegment = null }
+    // 课表段常驻：8×12 网格 + 一堆弹层状态的组合成本太高，每次切段重建会掉帧，
+    // 所以进来过就一直留着，切段时用 alpha + 上浮过渡交给它显隐。
+    var visitedSchedule by rememberSaveable { mutableStateOf(seg == EduNav.SEG_SCHEDULE) }
+    LaunchedEffect(seg) { if (seg == EduNav.SEG_SCHEDULE) visitedSchedule = true }
 
     if (showSync) {
         EduSyncScreen(
@@ -188,30 +195,53 @@ fun EduScreen(onBack: (() -> Unit)? = null) {
             selected = seg,
             onSelect = { seg = it },
         )
-        // 课表段直接复用原来的课表页（自带 LazyColumn、周次切换和各种弹层）。
-        // 它内部是 fillMaxSize，套在 Column 里必须用 weight 限高，否则会把下面的内容挤出屏幕。
-        if (seg == EduNav.SEG_SCHEDULE) {
-            Box(Modifier.weight(1f).fillMaxWidth()) { ScheduleScreen() }
-            return@Column
-        }
-        // 考试段例外：即使教务一条都没有（或压根没同步过），用户自己加的考试也要能看能加
-        if ((snap == null || snap.isEmpty) && seg != EduNav.SEG_EXAM) {
-            Box(Modifier.weight(1f).fillMaxWidth()) { EmptyState(onSync = { showSync = true }) }
-            return@Column
-        }
-        AnimatedContent(
-            targetState = seg,
-            transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
-            label = "edu-seg",
-            modifier = Modifier.weight(1f),
-        ) { s ->
-            when (s) {
-                EduNav.SEG_EXAM -> ExamList(snap)
-                EduNav.SEG_GRADE -> if (snap == null) Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) } else GradeList(snap)
-                EduNav.SEG_PRACTICE -> if (snap == null) Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) } else PracticeList(snap.practice)
-                EduNav.SEG_ADJUST -> if (snap == null) Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) } else AdjustList(snap.adjusts)
-                EduNav.SEG_PLAN -> if (snap == null) Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) } else PlanList(snap)
-                else -> Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) }
+        // ⚠️ v6.6：课表段以前用 if 早退（`if (seg == SEG_SCHEDULE) { ScheduleScreen(); return@Column }`），
+        // 于是切到课表、从课表切走时没有任何过渡——用户报「学业里切到课表的动效失效」就是这个。
+        // 现在课表与其余段叠在同一个 Box 里：课表常驻（重建 8×12 网格会掉帧），显隐走 alpha + 上浮；
+        // 其余段仍用 AnimatedContent 交叉淡入（targetState 用 -1 占位让上一段淡出）。
+        // 课表内部是 fillMaxSize，外层必须 weight 限高，否则会把下面的内容挤出屏幕。
+        val onSchedule = seg == EduNav.SEG_SCHEDULE
+        val emptySnap = snap == null || snap.isEmpty
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            AnimatedContent(
+                // -1 = 课表段：这一层只留占位，真正的课表叠在上面做淡入
+                targetState = if (onSchedule) -1 else seg,
+                transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
+                label = "edu-seg",
+                modifier = Modifier.fillMaxSize(),
+            ) { s ->
+                // 考试段例外：即使教务一条都没有（或压根没同步过），用户自己加的考试也要能看能加
+                if (emptySnap && s != EduNav.SEG_EXAM) {
+                    Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) }
+                } else {
+                    when (s) {
+                        -1 -> Box(Modifier.fillMaxSize())
+                        EduNav.SEG_EXAM -> ExamList(snap)
+                        EduNav.SEG_GRADE -> if (snap == null) Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) } else GradeList(snap)
+                        EduNav.SEG_PRACTICE -> if (snap == null) Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) } else PracticeList(snap.practice)
+                        EduNav.SEG_ADJUST -> if (snap == null) Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) } else AdjustList(snap.adjusts)
+                        EduNav.SEG_PLAN -> if (snap == null) Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) } else PlanList(snap)
+                        else -> Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) }
+                    }
+                }
+            }
+            if (visitedSchedule) {
+                val schedAlpha by animateFloatAsState(
+                    targetValue = if (onSchedule) 1f else 0f,
+                    animationSpec = tween(180),
+                    label = "edu-schedule",
+                )
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .zIndex(if (onSchedule) 1f else 0f)
+                        .graphicsLayer {
+                            alpha = schedAlpha
+                            // 淡出彻底结束后才挪出视口：位移在命中测试里会做逆变换，
+                            // 留在原地的话上面的列表会收不到点击。
+                            translationY = if (!onSchedule && schedAlpha == 0f) 200_000f else (1f - schedAlpha) * 36f
+                        },
+                ) { ScheduleScreen() }
             }
         }
     }
