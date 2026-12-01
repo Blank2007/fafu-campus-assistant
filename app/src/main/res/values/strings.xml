@@ -2,4 +2,11 @@
 <resources>
     <string name="app_name">农小助</string>
     <string name="widget_desc">今日课表与每日一句（支持今/明切换）</string>
+
+    <!-- 取件身份码小部件（v6.6.1）：淘宝 + 拼多多合在同一个 2x1 部件里，各占一半 -->
+    <string name="widget_code_desc">取件身份码 · 左边点淘宝、右边点拼多多，直达各自的取件码</string>
+    <string name="widget_brand_taobao">淘</string>
+    <string name="widget_brand_pdd">拼</string>
+    <string name="widget_label_taobao">淘宝</string>
+    <string name="widget_label_pdd">拼多多</string>
 </resources>

@@ -2,6 +2,29 @@
 
 （App 内「关于」页同步展示；版本号以 App 内显示为准）
 
+## v6.6（2026-12-01）
+**小部件收尾（一键添加的兜底 + 竖格子自适应 + 「无法加载」修复）+ 课表切周动效**
+
+**一、问题**
+- 🐞 「添加到桌面」在部分定制系统/第三方桌面上点了**完全没有反应**：那类桌面明明实现了系统接口（`isRequestPinAppWidgetSupported` 返回 true），真正调用时却什么都不弹，App 侧无从感知 —— 之前只在返回 false 时给一句 Toast，根本覆盖不到这种情况。
+- 🐞 取件身份码小部件在个别桌面上显示「无法加载微件」，logcat 是 `InflateException: Class not allowed to be inflated android.view.View`。
+- 🐞 课表切换周次时「看着像没有动效」：两张网格版式完全相同，只叠了一层透明度，几乎看不出来。
+
+**二、改法**
+1. **一键添加失败的兜底**（`widget/WidgetPin.kt`、`ui/widgets/WidgetPromoBar.kt`、`ui/settings/SettingPages.kt`）
+   - 新增 `WidgetPin.MANUAL_STEPS`（手动添加三步），三处入口共用同一份文案。
+   - 课表页/取件页的提示条：`onAdd` 改为返回 Boolean，失败时**直接弹出手动步骤弹窗**（原来是一句 Toast）。
+   - 设置页每张小部件卡片：失败同样弹窗；卡片里再常驻一行「没弹出确认框？按「手动添加」三步走即可」。
+   - 设置页顶部说明补一句：部分定制系统调用该接口后什么都不会弹，这不是坏了，按手动添加三步走，效果一样。
+2. **「无法加载微件」修复**：淘宝/拼多多中间的分隔线原来用裸 `<View>` 画，而 RemoteViews 不允许 inflate  `android.view.View`；改成 `1dp` 宽、`20dp` 高、`@color/widget_sub` 底色的 TextView。
+3. **竖格子自适应**：新增竖版布局 `res/layout/widget_code_v.xml`（淘宝在上、拼多多在下），provider 按桌面给的 `OPTION_APPWIDGET_MIN_WIDTH/HEIGHT` 判断横竖；`widget_code_info.xml` 仍是 2x1（`minWidth=110dp / minHeight=40dp / targetCellWidth=2 / targetCellHeight=1`）。桌面把格子拉成竖长时自动切换，不留大片空白。
+4. **课表切周动效**：由纯 `Crossfade` 改成 `AnimatedContent` = 淡入 + 轻微上浮（新表从下方 1/28 高度升到位）+ 旧表快速淡出，位移幅度只有几 dp，看得见「换了一张表」但不做整页滑动；「减少动效」开启时仍直接换表。
+
+**三、验证**
+- `:app:testDebugUnitTest`：**159 条 0 失败**（BusLogic 28 / CourseColor 7 / CustomExam 5 / EduLogic 26 / MotionSpec 8 / PickupLinks 12 / NextUp 14 / ScheduleText 8 / ZfsoftRealPage 6 / ScheduleLogic 8 / Ed25519 4 / UpdateVersion 11 / ZfsoftParser 27）。
+- 模拟器（MuMu / lawnchair）：小部件渲染正常、单个部件不再重复；点「添加」在支持的系统上正常弹确认框。
+- 已知：lawnchair 会把声明的 2x1 摆成 1 列 2 行（`span(1,2)`）且回传的尺寸参数自相矛盾（`min=123x81`），所以竖版自适应在这台桌面上没有可信输入；这是桌面侧换算问题，遵守 `targetCell*` 的系统不受影响。
+
 ## v6.5（2026-12-01）
 **「浏览器下载」直达这一版，不再落到所有版本的列表页**
 

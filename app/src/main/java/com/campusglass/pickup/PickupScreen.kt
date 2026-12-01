@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -22,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,6 +33,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.campusglass.ui.glass.AcrylicCard
+import com.campusglass.ui.widgets.WidgetPromoBar
+import com.campusglass.widget.WidgetPin
 
 /**
  * 取件身份码直达页（v5.9 重写）。
@@ -52,6 +57,11 @@ fun PickupScreen() {
     var editing by remember { mutableStateOf<PickupEntry?>(null) }
     var draft by remember { mutableStateOf("") }
 
+    // v6.6.1：取件页顶部也放一条小部件提示（和课表页同款，可关掉，关掉后不再出现）
+    var promoDismissed by rememberSaveable {
+        mutableStateOf(WidgetPin.isPromoDismissed(context, WidgetPin.KIND_CODE))
+    }
+
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
@@ -60,6 +70,27 @@ fun PickupScreen() {
                     ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (!promoDismissed) {
+            item {
+                WidgetPromoBar(
+                    title = "把取件码放到桌面",
+                    helpTitle = "添加取件身份码小部件",
+                    helpText = "1. 回到桌面，长按空白处（部分系统是双指捏合）\n" +
+                        "2. 点「小部件 / 小组件」\n" +
+                        "3. 找到「农小助」，把「取件身份码」拖到桌面\n\n" +
+                        "· 一个 2x1 小部件，横着是左淘宝右拼多多，竖长格子会自动变成上下排列\n" +
+                        "· 内容是固定的，不刷新也不耗电",
+                    // v6.6.2：失败时由 WidgetPromoBar 弹手动添加步骤（部分桌面静默不弹框）
+                    onAdd = { WidgetPin.request(context, WidgetPin.KIND_CODE) },
+                    onClose = {
+                        WidgetPin.dismissPromo(context, WidgetPin.KIND_CODE)
+                        promoDismissed = true
+                    },
+                    icon = Icons.Filled.QrCodeScanner,
+                )
+            }
+        }
+
         item {
             Text(
                 "在驿站取件要亮身份码。这里一键跳到对应 App 的码页面，不用一层层点。",

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  取件身份码（v6.6.1）：只此一个尺寸 2x1。
+  minWidth/minHeight 按系统公式 70dp×格数−30dp 给（2×70−30=110，1×70−30=40），
+  和 targetCellWidth/Height 保持一致 —— 之前写 180dp/60dp 会让桌面按 3 格计算，部件显示被放大/内容被缩小。
+  内容恒定，不主动刷新，所以 updatePeriodMillis=0。
+  格子是横是竖由桌面决定，provider 会按实际宽高比在 widget_code（横）/ widget_code_v（竖）之间切换。
+-->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:initialLayout="@layout/widget_code"
+    android:previewLayout="@layout/widget_code"
+    android:minWidth="110dp"
+    android:minHeight="40dp"
+    android:minResizeWidth="110dp"
+    android:minResizeHeight="40dp"
+    android:targetCellWidth="2"
+    android:targetCellHeight="1"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen"
+    android:description="@string/widget_code_desc"
+    android:updatePeriodMillis="0" />

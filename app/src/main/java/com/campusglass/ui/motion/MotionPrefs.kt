@@ -17,12 +17,17 @@ import androidx.compose.runtime.mutableStateOf
  */
 object MotionPrefs {
 
-    /** 动画速度：factor = 播放速度倍率，时长 ÷ factor、弹簧刚度 × factor² */
+    /**
+     * 动画速度：factor = 播放速度倍率，时长 ÷ factor、弹簧刚度 × factor²。
+     *
+     * v6.6：整体降一档（原来的「标准」= 1.0 用户觉得偏快，「标准」现在是 0.8，
+     * 也就是原来「慢」的手感；想要原来的标准手感可以自己选「快」）。
+     */
     enum class Speed(val label: String, val factor: Float) {
-        VERY_SLOW("很慢", 0.55f),
-        SLOW("慢", 0.8f),
-        NORMAL("标准", 1.0f),
-        FAST("快", 1.35f),
+        VERY_SLOW("很慢", 0.5f),
+        SLOW("较慢", 0.65f),
+        NORMAL("标准", 0.8f),
+        FAST("快", 1.1f),
     }
 
     /** 按压反馈：strength = 缩放强度倍率，0 表示关闭 */

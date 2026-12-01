@@ -247,6 +247,8 @@ fun HomeScreen(onGoto: (String) -> Unit) {
                 // 订阅版本号：同步发生在学业页，首页卡片一直挂在组合里，光 remember 不会重读
                 val eduVer = com.campusglass.edu.EduStore.version.intValue
                 val eduSnap = remember(eduVer) { com.campusglass.edu.EduStore.load(context) }
+                // 自建考试（四六级等）也要出现在「最近考试」里，同样靠版本号订阅
+                val customVer = com.campusglass.edu.CustomExamStore.version.intValue
                 // 30 秒走一次表：「还有 35 分钟下课」「今天 09:55 开始」这些字是随时间变的，
                 // 不刷新就会一直停在打开首页那一刻，跨节次也不会自己切到下一节。
                 // 代价只有每 30 秒读一次课表（SharedPreferences 已常驻内存，可忽略）。
@@ -269,6 +271,9 @@ fun HomeScreen(onGoto: (String) -> Unit) {
                         periodTimes = com.campusglass.schedule.PeriodTable.all(context),
                         weekOf = { d -> com.campusglass.schedule.ScheduleStore.weekOf(context, d) },
                     )
+                }
+                val nextExam = remember(clockTick, eduVer, customVer) {
+                    com.campusglass.edu.ExamFeed.upcoming(context, eduSnap).firstOrNull()
                 }
                 AcrylicCard(
                     Modifier
@@ -299,7 +304,7 @@ fun HomeScreen(onGoto: (String) -> Unit) {
                                 )
                             }
                         }
-                        if (eduSnap == null || eduSnap.isEmpty) {
+                        if ((eduSnap == null || eduSnap.isEmpty) && nextExam == null) {
                             Text(
                                 "登录一次教务，把考试安排、成绩、实践课读到本机。之后点同步只需要输验证码。",
                                 style = MaterialTheme.typography.bodySmall,
@@ -333,8 +338,7 @@ fun HomeScreen(onGoto: (String) -> Unit) {
                                 )
                             }
                         }
-                        // 最近考试：来自教务快照
-                        val nextExam = eduSnap?.upcomingExams()?.firstOrNull()
+                        // 最近考试：教务快照 + 自建考试合并后的第一条
                         if (nextExam != null) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 MiniTag("最近考试")

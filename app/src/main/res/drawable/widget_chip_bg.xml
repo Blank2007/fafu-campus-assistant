@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <solid android:color="#1A000000" />
-    <corners android:radius="8dp" />
+<!-- 单色品牌标记底片（v6.6.1）：淘宝用「淘」、拼多多用「拼」，都只有一种颜色 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#1A1B2233" />
+    <corners android:radius="7dp" />
 </shape>

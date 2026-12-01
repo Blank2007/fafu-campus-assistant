@@ -2,6 +2,7 @@ package com.campusglass.schedule
 
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.gestures.scrollBy
@@ -24,10 +26,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -35,6 +41,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -54,18 +61,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.unit.dp
 import com.campusglass.ui.motion.motionSpec
 import androidx.compose.ui.unit.sp
 import com.campusglass.ui.theme.ThemePrefs
+import com.campusglass.ui.glass.AcrylicCard
+import com.campusglass.ui.widgets.WidgetPromoBar
+import com.campusglass.widget.WidgetPin
 import java.time.LocalDate
 
 // ======================= 常量 =======================
@@ -88,12 +103,8 @@ private val DAY_ORDER = listOf(7, 1, 2, 3, 4, 5, 6)
 private fun courseColorIndex(courses: List<Course>): Map<String, Int> =
     CourseColors.indexMap(courses)
 
-/** S15：行高随字号档位缩放（0.85×/1×/1.2× → 70/78/92dp） */
-private fun rowHeightDp(): Int = when (ThemePrefs.scheduleFontScale.value) {
-    0 -> 70
-    2 -> 92
-    else -> 78
-}
+/** v6.6：行高由用户设定的字号派生（字号 × 7，夹在 60~110dp），换算见 [ScheduleText] */
+private fun rowHeightDp(): Int = ScheduleText.rowHeightDp(ThemePrefs.scheduleFontSp.value)
 
 private data class Slot(val weekday: Int, val start: Int, val end: Int)
 
@@ -110,6 +121,8 @@ fun ScheduleScreen() {
     var courses by remember(storeRev) { mutableStateOf(ScheduleStore.loadCourses(context)) }
     var week by rememberSaveable { mutableIntStateOf(ScheduleStore.currentWeek(context)) }   // S17
     var showAdd by rememberSaveable { mutableStateOf(false) }
+    // v6.6：小部件引导卡，用户点「以后再说」后就不再出现
+    var promoDismissed by rememberSaveable { mutableStateOf(WidgetPin.isPromoDismissed(context)) }
     var detailId by rememberSaveable { mutableStateOf("") }        // S17：存 id 不存对象
     var editId by rememberSaveable { mutableStateOf("") }
     var pendingDeleteAllId by rememberSaveable { mutableStateOf("") }
@@ -219,12 +232,27 @@ fun ScheduleScreen() {
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
                 )
             }
-            item {
-                Text(
-                    "💡 桌面小部件在部分系统上需长按小部件才能强制刷新课表",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
-                )
+            // v6.6：原来这里只有一行灰字提示，用户根本不知道能放小部件。
+            // 现在是一条紧凑的单行提示：一键唤起系统「添加到桌面」确认框；关掉后不再出现。
+            if (!promoDismissed) {
+                item {
+                    WidgetPromoBar(
+                        title = "把课表放到桌面",
+                        helpTitle = "添加桌面小部件",
+                        helpText = "1. 回到桌面，长按空白处（部分系统是双指捏合）\n" +
+                            "2. 点「小部件 / 小组件」\n" +
+                            "3. 找到「农小助」，把「今日课表」拖到桌面\n\n" +
+                            "· 部分系统支持把小部件边缘拖大，拉伸后一屏能多显示几节课\n" +
+                            "· 部分系统上要长按小部件才能强制刷新课表\n" +
+                            "· 取件身份码也有小部件：日常 → 取件",
+                        // v6.6.2：直接返回结果，失败时由 WidgetPromoBar 弹手动添加步骤
+                        onAdd = { WidgetPin.request(context, WidgetPin.KIND_TODAY) },
+                        onClose = {
+                            WidgetPin.dismissPromo(context, WidgetPin.KIND_TODAY)
+                            promoDismissed = true
+                        },
+                    )
+                }
             }
 
             // ---- 周次芯片（选中周精确居中；当前周标注；S19 范围动态） ----
@@ -266,9 +294,23 @@ fun ScheduleScreen() {
                 if (m.reduceMotion) {
                     Timetable(courses, week) { detailId = it.id }
                 } else {
-                    Crossfade(
+                    // v6.6.2：原来是纯 Crossfade（只有透明度），两张网格版式一模一样、
+                    // 只叠透明度几乎看不出来，用户反馈「课表动效像失效了」。
+                    // 现在换成 淡入 + 轻微上浮（新表从下方 1/28 高度处升到位）+ 旧表快速淡出，
+                    // 位移幅度刻意做小（几 dp），只是让眼睛看得出「换了一张表」，不做整页滑动。
+                    AnimatedContent(
                         targetState = week,
-                        animationSpec = m.fadeThrough,
+                        transitionSpec = {
+                            // 位移用 IntOffset 的 tween（slideX 不接受 Float 的弹簧令牌，时长跟动效设置走）
+                            val slideMs = m.quick.durationMillis
+                            (
+                                fadeIn(m.fadeThrough) +
+                                    slideInVertically(animationSpec = tween(slideMs)) { h -> h / 28 }
+                                ) togetherWith (
+                                fadeOut(m.quick) +
+                                    slideOutVertically(animationSpec = tween(slideMs / 2)) { h -> -h / 40 }
+                                )
+                        },
                         label = "timetableWeek",
                     ) { w ->
                         Timetable(courses, w) { detailId = it.id }
@@ -454,7 +496,7 @@ private fun Timetable(courses: List<Course>, week: Int, onCourse: (Course) -> Un
     val isCurrentWeek = week == ScheduleStore.currentWeek(context)      // S12
     val times = remember(periods) { PeriodTable.all(context) }          // S24：只读一次
     val rowH = rowHeightDp()                                            // S15
-    val timeFont = if (ThemePrefs.scheduleFontScale.value == 2) 9 else 8   // S15
+    val timeFont = ScheduleText.timeSp(ThemePrefs.scheduleFontSp.value)    // v6.6：跟着字号走
 
     // 「课程名 → 配色下标」映射：让**同名课程颜色一致、不同课程尽量不撞色**。
     // 依赖整份课表（而非仅当周），且按课程名排序后分配 —— 因此切周时颜色稳定不跳。
@@ -555,7 +597,8 @@ private fun Timetable(courses: List<Course>, week: Int, onCourse: (Course) -> Un
                                                     .padding(horizontal = 2.dp)
                                                     .absoluteOffset(y = ((c.startPeriod - 1) * rowH + 2).dp)
                                                     .height((span * rowH - 4).dp),
-                                                onCourse,
+                                                blockHeightDp = span * rowH - 4,
+                                                onCourse = onCourse,
                                             )
                                         }
                                     }
@@ -569,16 +612,59 @@ private fun Timetable(courses: List<Course>, week: Int, onCourse: (Course) -> Un
     }
 }
 
+/**
+ * 格子内文字（v6.6）：按用户字号排版，放不下时**自动缩小**而不是裁字。
+ *
+ * 用 BasicText 的 autoSize（StepBased）从 [fontSp] 往下逐档试，最小到 [ScheduleText.SHRINK_SP]；
+ * 同时用 heightIn 把可用高度钉死在「行数 × 行高」上，autoSize 才有约束可比。
+ */
+@Composable
+private fun FitText(
+    text: String,
+    fontSp: Float,
+    weight: FontWeight,
+    color: Color,
+    maxLines: Int,
+) {
+    val lineH = ScheduleText.lineHeightDp(fontSp)
+    BasicText(
+        text = text,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = (lineH * maxLines).dp),
+        style = TextStyle(
+            color = color,
+            fontSize = fontSp.sp,
+            fontWeight = weight,
+            lineHeight = lineH.sp,
+        ),
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+        autoSize = TextAutoSize.StepBased(
+            minFontSize = ScheduleText.SHRINK_SP.sp,
+            maxFontSize = fontSp.sp,
+        ),
+    )
+}
+
 @Composable
 private fun CourseBlock(
     c: Course,
     color: Color,
     modifier: Modifier,
+    blockHeightDp: Int,
     onCourse: (Course) -> Unit,
 ) {
-    val scale = listOf(0.85f, 1f, 1.2f)[ThemePrefs.scheduleFontScale.value]
-    val base = MaterialTheme.typography.labelSmall
-    val style = base.copy(fontSize = base.fontSize * scale)
+    val fontSp = ThemePrefs.scheduleFontSp.value                       // v6.6：用户自定字号
+    // v6.6：三档内容 —— All 课名+地点+教师 / NameLocation 课名+地点 / NameOnly 只放课名
+    val mode = ThemePrefs.cellContent.value
+    val showLoc = mode != ThemePrefs.CellContent.NameOnly
+    val showTeacher = mode == ThemePrefs.CellContent.All
+    val showSub = showLoc || showTeacher
+    val nameLines = ScheduleText.nameMaxLines(blockHeightDp, fontSp, withSub = showSub)
+    val subSp = ScheduleText.subSp(fontSp)
+    // 地点允许放两行（格子够高时），否则「网络课程（在线）」这种会被截断
+    val locLines = ScheduleText.subMaxLines(blockHeightDp, fontSp, showSub)
 
     Card(
         onClick = { onCourse(c) },
@@ -587,18 +673,17 @@ private fun CourseBlock(
         modifier = modifier,
     ) {
         Column(
-            Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 5.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
-            Text(c.name, style = style, fontWeight = FontWeight.Bold,
-                color = Color.Black, maxLines = 2)
-            if (c.location.isNotBlank()) {
-                Text(c.location, style = style, color = Color.Black.copy(alpha = 0.85f),
-                    maxLines = 1)
+            FitText(c.name, fontSp, FontWeight.Bold, Color.Black, nameLines)
+            if (showLoc && c.location.isNotBlank()) {
+                FitText(c.location, subSp, FontWeight.Normal, Color.Black.copy(alpha = 0.85f), locLines)
             }
-            if (c.teacher.isNotBlank()) {
-                Text(c.teacher, style = style, color = Color.Black.copy(alpha = 0.7f),
-                    maxLines = 1)
+            if (showTeacher && c.teacher.isNotBlank()) {
+                FitText(c.teacher, subSp, FontWeight.Normal, Color.Black.copy(alpha = 0.68f), 1)
             }
         }
     }
@@ -901,3 +986,4 @@ private fun AddCourseDialog(
         },
     )
 }
+

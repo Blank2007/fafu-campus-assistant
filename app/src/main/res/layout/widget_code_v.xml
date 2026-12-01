@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  取件身份码小部件 · 竖版（v6.6.2）：格子是竖长（高 > 宽）时用这一版，淘宝在上、拼多多在下。
+  存在的理由：桌面给的格子可能横向也可能竖向（有的桌面会按自己的网格算法换算，
+  实测 lawnchair 就把 2x1 摆成 1x2）。只做横版的话，竖格子里内容会被挤在中间、
+  上下留一大片空白。所以 [IdentityCodeWidget.render] 会按实际格子的宽高比
+  在 widget_code（横）与 widget_code_v（竖）之间选一个。
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_code_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:gravity="center"
+    android:background="@drawable/widget_bg"
+    android:padding="6dp">
+
+    <LinearLayout
+        android:id="@+id/widget_code_taobao"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:background="@drawable/widget_chip_bg"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:text="@string/widget_brand_taobao"
+            android:textColor="@color/widget_text"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="@string/widget_label_taobao"
+            android:textColor="@color/widget_text"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <!-- 分隔线不能用裸 <View>：RemoteViews 只允许 @RemoteView 标注的类，
+         会抛 "Class not allowed to be inflated android.view.View"，桌面显示「无法加载微件」。 -->
+    <TextView
+        android:layout_width="20dp"
+        android:layout_height="1dp"
+        android:background="@color/widget_sub" />
+
+    <LinearLayout
+        android:id="@+id/widget_code_pdd"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:background="@drawable/widget_chip_bg"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:text="@string/widget_brand_pdd"
+            android:textColor="@color/widget_text"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="@string/widget_label_pdd"
+            android:textColor="@color/widget_text"
+            android:textSize="11sp" />
+    </LinearLayout>
+</LinearLayout>

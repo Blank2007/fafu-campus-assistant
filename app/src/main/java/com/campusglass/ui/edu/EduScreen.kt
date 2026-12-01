@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,19 +32,24 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.Grading
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,11 +68,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.campusglass.edu.AdjustRecord
+import com.campusglass.edu.CustomExam
+import com.campusglass.edu.CustomExamStore
+import com.campusglass.edu.ExamFeed
 import com.campusglass.edu.EduFormat
 import com.campusglass.edu.EduSnapshot
 import com.campusglass.edu.EduStore
 import com.campusglass.edu.EduSyncScreen
 import com.campusglass.edu.Exam
+import com.campusglass.edu.isCustom
 import com.campusglass.edu.Grade
 import com.campusglass.edu.LevelExam
 import com.campusglass.edu.PlanCourse
@@ -108,6 +118,8 @@ fun EduScreen(onBack: (() -> Unit)? = null) {
     val ver = EduStore.version.intValue
     var snapshot by remember(ver) { mutableStateOf(EduStore.load(context)) }
     var showSync by remember { mutableStateOf(false) }
+    // 自建考试存在 SharedPreferences 里，改完要靠版本号触发重算（考试段的计数和卡片都要）
+    val customVer = com.campusglass.edu.CustomExamStore.version.intValue
     var seg by rememberSaveable { mutableIntStateOf(EduNav.pendingSegment ?: EduNav.SEG_SCHEDULE) }
     // 深链指定的段只用一次：否则用户切到别的段、再离开再回来又会被拽回去
     LaunchedEffect(Unit) { EduNav.pendingSegment = null }
@@ -167,7 +179,7 @@ fun EduScreen(onBack: (() -> Unit)? = null) {
         SegmentTabs(
             labels = listOf(
                 "课表",
-                if (snap == null) "考试" else "考试 " + snap.upcomingExams().size,
+                "考试 " + remember(customVer, snap) { com.campusglass.edu.ExamFeed.upcoming(context, snap).size },
                 if (snap == null) "成绩" else "成绩 " + snap.grades.size,
                 if (snap == null) "实践" else "实践 " + snap.practice.size,
                 if (snap == null) "调停" else "调停 " + snap.adjusts.size,
@@ -182,7 +194,8 @@ fun EduScreen(onBack: (() -> Unit)? = null) {
             Box(Modifier.weight(1f).fillMaxWidth()) { ScheduleScreen() }
             return@Column
         }
-        if (snap == null || snap.isEmpty) {
+        // 考试段例外：即使教务一条都没有（或压根没同步过），用户自己加的考试也要能看能加
+        if ((snap == null || snap.isEmpty) && seg != EduNav.SEG_EXAM) {
             Box(Modifier.weight(1f).fillMaxWidth()) { EmptyState(onSync = { showSync = true }) }
             return@Column
         }
@@ -193,11 +206,12 @@ fun EduScreen(onBack: (() -> Unit)? = null) {
             modifier = Modifier.weight(1f),
         ) { s ->
             when (s) {
-                EduNav.SEG_GRADE -> GradeList(snap)
-                EduNav.SEG_PRACTICE -> PracticeList(snap.practice)
-                EduNav.SEG_ADJUST -> AdjustList(snap.adjusts)
-                EduNav.SEG_PLAN -> PlanList(snap)
-                else -> ExamList(snap)
+                EduNav.SEG_EXAM -> ExamList(snap)
+                EduNav.SEG_GRADE -> if (snap == null) Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) } else GradeList(snap)
+                EduNav.SEG_PRACTICE -> if (snap == null) Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) } else PracticeList(snap.practice)
+                EduNav.SEG_ADJUST -> if (snap == null) Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) } else AdjustList(snap.adjusts)
+                EduNav.SEG_PLAN -> if (snap == null) Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) } else PlanList(snap)
+                else -> Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) }
             }
         }
     }
@@ -289,17 +303,45 @@ private fun EmptyState(onSync: () -> Unit) {
 // ---------------- 考试 ----------------
 
 @Composable
-private fun ExamList(snapshot: EduSnapshot) {
-    val upcoming = snapshot.upcomingExams()
-    val past = snapshot.pastExams()
+private fun ExamList(snapshot: EduSnapshot?) {
+    val context = LocalContext.current
+    // 自建考试（四六级、计算机等级这类教务不显示的）跟教务考试合在一起显示
+    val customVer = CustomExamStore.version.intValue
+    val customList = remember(customVer) { CustomExamStore.load(context) }
+    var editing by remember { mutableStateOf<CustomExam?>(null) }
+    var creating by remember { mutableStateOf(false) }
+
+    val upcoming = ExamFeed.upcoming(context, snapshot)
+    val past = ExamFeed.past(context, snapshot)
     // v6.3：补考安排与等级考试没有独立分段，跟期末考试一起放进「考试」段，
     // 且只在有数据时才出现小节（大多数时候这两块是空的，固定占两节只会让人以为坏了）
-    val retakes = snapshot.retakes
-    val levels = snapshot.levels
+    val retakes = snapshot?.retakes ?: emptyList()
+    val levels = snapshot?.levels ?: emptyList()
+
+    // 教务来的考试没有编辑入口；自建的按 id 找回原记录再弹编辑框
+    val editOf: (Exam) -> (() -> Unit)? = { e ->
+        val id = e.courseNo.removePrefix(CustomExam.COURSE_NO_PREFIX).toLongOrNull()
+        if (!e.isCustom || id == null) {
+            null
+        } else {
+            val action: () -> Unit = { editing = customList.firstOrNull { it.id == id } }
+            action
+        }
+    }
+
     if (upcoming.isEmpty() && past.isEmpty() && retakes.isEmpty() && levels.isEmpty()) {
-        Placeholder(Icons.Filled.EventBusy, "教务里还没有考试安排")
+        // 空态也要能加考试，否则第一次用的人根本找不到入口
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            AddExamCard(onClick = { creating = true })
+            Placeholder(Icons.Filled.EventBusy, "教务里还没有考试安排，可以自己加一条")
+        }
+        NewExamDialog(creating, onDismiss = { creating = false })
         return
     }
+
     LazyColumn(
         contentPadding = PaddingValues(
                             start = 16.dp, end = 16.dp, top = 4.dp,
@@ -307,6 +349,7 @@ private fun ExamList(snapshot: EduSnapshot) {
                         ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        item { AddExamCard(onClick = { creating = true }) }
         if (retakes.isNotEmpty()) {
             item { SectionTitle("补考安排") }
             items(retakes, key = { "r-" + it.courseNo + it.timeText + it.course }) { e ->
@@ -316,13 +359,13 @@ private fun ExamList(snapshot: EduSnapshot) {
         if (upcoming.isNotEmpty()) {
             item { SectionTitle("即将到来") }
             items(upcoming, key = { "u-" + it.courseNo + it.timeText + it.course }) { e ->
-                ExamCard(e, highlight = true)
+                ExamCard(e, highlight = true, onEdit = editOf(e))
             }
         }
         if (past.isNotEmpty()) {
             item { SectionTitle("已结束") }
             items(past, key = { "p-" + it.courseNo + it.timeText + it.course }) { e ->
-                ExamCard(e, highlight = false)
+                ExamCard(e, highlight = false, onEdit = editOf(e))
             }
         }
         if (levels.isNotEmpty()) {
@@ -332,6 +375,195 @@ private fun ExamList(snapshot: EduSnapshot) {
             }
         }
     }
+
+    NewExamDialog(creating, onDismiss = { creating = false })
+    editing?.let { cur ->
+        NewExamDialog(
+            open = true,
+            initial = cur,
+            onDismiss = { editing = null },
+            onDelete = {
+                CustomExamStore.remove(context, cur.id)
+                editing = null
+            },
+        )
+    }
+}
+
+/** 「+ 添加考试」入口：教务不显示的考试（四六级、计算机等级）也能记进来 */
+@Composable
+private fun AddExamCard(onClick: () -> Unit) {
+    AcrylicCard(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                Icons.Filled.Add,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("添加考试", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "四六级、计算机等级这类教务不显示的考试，自己记一条",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 自建考试的新增 / 编辑弹层。
+ *
+ * 时间和日期用系统选择器（android.app.DatePickerDialog / TimePickerDialog），
+ * 而不是让用户手打「2026-12-13 08:00」——手打必然会出现一堆格式不该有的输入。
+ */
+@Composable
+private fun NewExamDialog(
+    open: Boolean,
+    initial: CustomExam? = null,
+    onDismiss: () -> Unit,
+    onDelete: (() -> Unit)? = null,
+) {
+    if (!open) return
+    val context = LocalContext.current
+    var name by rememberSaveable(initial?.id) { mutableStateOf(initial?.course.orEmpty()) }
+    var date by rememberSaveable(initial?.id) {
+        mutableStateOf(initial?.date?.takeIf { it.isNotBlank() } ?: java.time.LocalDate.now().toString())
+    }
+    var start by rememberSaveable(initial?.id) { mutableStateOf(initial?.start.orEmpty()) }
+    var end by rememberSaveable(initial?.id) { mutableStateOf(initial?.end.orEmpty()) }
+    var place by rememberSaveable(initial?.id) { mutableStateOf(initial?.place.orEmpty()) }
+    var note by rememberSaveable(initial?.id) { mutableStateOf(initial?.note.orEmpty()) }
+    var error by rememberSaveable(initial?.id) { mutableStateOf("") }
+
+    val parsedDate = runCatching { java.time.LocalDate.parse(date.trim()) }.getOrNull()
+
+    val pickDate = {
+        val base = parsedDate ?: java.time.LocalDate.now()
+        android.app.DatePickerDialog(
+            context,
+            { _, y, m, d ->
+                date = java.time.LocalDate.of(y, m + 1, d).toString()
+                error = ""
+            },
+            base.year,
+            base.monthValue - 1,
+            base.dayOfMonth,
+        ).show()
+    }
+
+    val pickTime: (Boolean) -> Unit = { isStart ->
+        val raw = if (isStart) start else end
+        val parts = raw.split(":").mapNotNull { it.trim().toIntOrNull() }
+        android.app.TimePickerDialog(
+            context,
+            { _, h, min ->
+                val v = String.format("%02d:%02d", h, min)
+                if (isStart) start = v else end = v
+            },
+            parts.getOrNull(0) ?: 8,
+            parts.getOrNull(1) ?: 0,
+            true,
+        ).show()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "添加考试" else "编辑考试") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it; error = "" },
+                    label = { Text("考试名称") },
+                    placeholder = { Text("例如 大学英语四级") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TextButton(onClick = { pickDate() }) {
+                    Text(
+                        if (parsedDate == null) "选择日期（当前写法认不出）" else "日期：" + parsedDate.toString()
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { pickTime(true) }) {
+                        Text(if (start.isBlank()) "开始时间" else "开始 " + start)
+                    }
+                    TextButton(onClick = { pickTime(false) }) {
+                        Text(if (end.isBlank()) "结束时间" else "结束 " + end)
+                    }
+                }
+                OutlinedTextField(
+                    value = place,
+                    onValueChange = { place = it },
+                    label = { Text("地点（选填）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text("备注（选填）") },
+                    placeholder = { Text("例如 带准考证和身份证") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (error.isNotBlank()) {
+                    Text(
+                        error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (name.trim().isEmpty()) {
+                    error = "先填考试名称"
+                } else if (parsedDate == null) {
+                    error = "日期要选一个"
+                } else if (start.isNotBlank() && end.isNotBlank() &&
+                    end < start
+                ) {
+                    error = "结束时间比开始时间还早"
+                } else {
+                    CustomExamStore.upsert(
+                        context,
+                        CustomExam(
+                            id = initial?.id ?: 0L,
+                            course = name.trim(),
+                            date = parsedDate.toString(),
+                            start = start.trim(),
+                            end = end.trim(),
+                            place = place.trim(),
+                            note = note.trim(),
+                        ),
+                    )
+                    onDismiss()
+                }
+            }) { Text("保存") }
+        },
+        dismissButton = {
+            Row {
+                if (onDelete != null) {
+                    TextButton(onClick = onDelete) {
+                        Text("删除", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
+        },
+    )
 }
 
 /** 等级考试一行：名称 + 总分，副标题是学年学期/准考证/日期，有分项时再补一行 */
@@ -379,7 +611,7 @@ private fun LevelRow(l: LevelExam) {
 }
 
 @Composable
-private fun ExamCard(e: Exam, highlight: Boolean) {
+private fun ExamCard(e: Exam, highlight: Boolean, onEdit: (() -> Unit)? = null) {
     AcrylicCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -389,6 +621,17 @@ private fun ExamCard(e: Exam, highlight: Boolean) {
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
+                // 自建的那条给个编辑入口（教务来的考试不能改，改了也没意义）
+                if (onEdit != null) {
+                    IconButton(onClick = onEdit, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            Icons.Filled.Edit,
+                            contentDescription = "编辑这条考试",
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                }
                 if (highlight) {
                     val left = EduFormat.daysLeft(e.sortKey)
                     if (left.isNotBlank()) {

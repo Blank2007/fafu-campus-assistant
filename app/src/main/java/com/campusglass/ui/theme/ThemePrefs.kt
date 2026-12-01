@@ -17,6 +17,14 @@ object ThemePrefs {
     enum class ThemeMode { SYSTEM, LIGHT, DARK }
     enum class BgCrop { CENTER, TOP, BOTTOM, FIT_WIDTH }
 
+    /**
+     * v6.6：课表格子里显示哪几行内容。
+     *
+     * [All] 课名 + 地点 + 教师（默认）· [NameLocation] 课名 + 地点（不要教师）·
+     * [NameOnly] 只放课名（字更大，一节课就看得清是什么课）
+     */
+    enum class CellContent { All, NameLocation, NameOnly }
+
     val themeMode = mutableStateOf(ThemeMode.SYSTEM)   // 深色模式三态
     val acrylicEnabled = mutableStateOf(true)          // 全局亚克力开关
     val liquidGlassEnabled = mutableStateOf(true)      // 底栏液态玻璃（v5.6，默认开）
@@ -31,7 +39,11 @@ object ThemePrefs {
     val bgCropMode = mutableStateOf(BgCrop.CENTER)
     val bgNonce = mutableIntStateOf(0)                 // 换图时+1，强制刷新缓存
 
-    val scheduleFontScale = mutableIntStateOf(1)       // 0小 1中 2大
+    /** 课表字号（v6.6）：格子里的字直接按 sp 走，8~16、步进 0.5，默认 10（比旧「中」11sp 小一号） */
+    val scheduleFontSp = mutableFloatStateOf(10f)
+
+    /** 课表格子放多少内容（v6.6）：All 课名+地点+教师 / NameLocation 课名+地点 / NameOnly 只放课名 */
+    val cellContent = mutableStateOf(CellContent.All)
     val showWeekend = mutableStateOf(true)
 
     val THEME_COLORS = listOf(
@@ -61,7 +73,23 @@ object ThemePrefs {
         bgCropMode.value = runCatching {
             BgCrop.valueOf(p.getString("bgCrop", "CENTER") ?: "CENTER")
         }.getOrDefault(BgCrop.CENTER)
-        scheduleFontScale.value = p.getInt("fontScale", 1).coerceIn(0, 2)
+        // v6.6：字号由三档（fontScale 0/1/2）改为连续 sp。
+        // 老用户按 旧小9 / 旧中11 / 旧大13 迁移一次；迁移后只认新 key，
+        // 否则用户把字号调成 9 会被遗留的旧档位又盖回去。
+        scheduleFontSp.value = (
+            when {
+                p.contains("scheduleFontSp") -> p.getFloat("scheduleFontSp", 10f)
+                p.contains("fontScale") -> when (p.getInt("fontScale", 1)) {
+                    0 -> 9f
+                    2 -> 13f
+                    else -> 11f
+                }
+                else -> 10f
+            }
+            ).coerceIn(8f, 16f)
+        cellContent.value = runCatching {
+            CellContent.valueOf(p.getString("cellContent", "All") ?: "All")
+        }.getOrDefault(CellContent.All)
         showWeekend.value = p.getBoolean("showWeekend", true)
     }
 
@@ -107,9 +135,17 @@ object ThemePrefs {
         prefs(c).edit().putString("bgCrop", crop.name).apply()
     }
 
-    fun setFontScale(c: Context, v: Int) {
-        scheduleFontScale.value = v.coerceIn(0, 2)
-        prefs(c).edit().putInt("fontScale", scheduleFontScale.value).apply()
+    /** v6.6：设置课表字号（按 0.5 步进取整，夹在 8~16） */
+    fun setScheduleFontSp(c: Context, sp: Float) {
+        val v = (kotlin.math.round(sp * 2f) / 2f).coerceIn(8f, 16f)
+        scheduleFontSp.value = v
+        prefs(c).edit().putFloat("scheduleFontSp", v).apply()
+    }
+
+    /** v6.6：设置课表格子显示内容 */
+    fun setCellContent(c: Context, v: CellContent) {
+        cellContent.value = v
+        prefs(c).edit().putString("cellContent", v.name).apply()
     }
 
     fun setColorStyle(c: Context, v: Int) {

@@ -78,6 +78,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Animation
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Widgets
 import com.campusglass.BuildConfig
 import com.campusglass.update.UpdateCheck
 import com.campusglass.update.UpdatePolicy
@@ -110,6 +115,7 @@ private val credits = listOf(
 )
 
 private val changelog = listOf(
+    "v6.6 · 2026-12-01" to "小部件和课表动效收尾：① 「添加到桌面」在部分定制系统上点了没反应——那类桌面明明支持系统接口，调用后却什么都不弹，App 侧感知不到，现在失败时不再只给一闪而过的 Toast，改成弹出手动添加三步（设置页、课表页提示条、取件页提示条三处都改），设置页卡片里也常驻一行「没弹出确认框？按手动添加三步走」；② 取件小部件在个别桌面报「无法加载微件」，根因是中间那条分隔线用了裸 View，RemoteViews 不允许，改成 1dp 的 TextView 画线；③ 竖长格子里自动改成淘宝在上、拼多多在下（新增竖版布局，按桌面给的格子宽高比切换），横格子仍是左淘宝右拼多多；④ 课表切周的过渡以前只叠了透明度，两张网格版式一样几乎看不出来，现在改成淡入 + 轻微上浮 + 旧表快速淡出，肉眼能看出「换了一张表」；⑤ 单测 159 条全绿",
     "v6.5 · 2026-12-01" to "「浏览器下载」直达这一版：① 检查更新弹窗里那个按钮以前写死打开 /releases —— 那是所有历史版本的列表页，点开还得自己在一长串里找最新那条；现在按检查到的版本号落到 /releases/tag/vX.Y（说明与两个资产直接在这一页），实在不知道版本（检查失败/限流/已是最新）就退到 /releases/latest，GitHub 自己会跳到最新那一版，同样不是列表页；② 新增 releasePageUrl() 统一拼地址，tag 做白名单净化（只留字母数字 ._‑、最多 32 字符，防注入），与下载地址同级别；③ 单测 143 → 146 条全绿（版本页拼接 6.5/v6.5/5.5.nmyx、空值退 latest、净化后不会拼出列表页）；④ 版号 6.4 → 6.5（v6.4 已撤销，改为同内容重发）",
     "v6.4 · 2026-12-01" to "课表不再漏课：判定条件放宽（同学反馈「缺少体育课」）：① 根因不是没抓到，是解析器判定太死——体育那一格只有「体育1（乒乓球）/ {第3-19周|2节/周} / 朱有源 / 砺志田径场」，没有「周二第6,7节」这种上课时间行，而主路径以上课时间行为锚点（没有就跳过）、按列推算的兜底路径只在整页一条都解析不出来时才启动，于是这种课在有其它正常课的页面里被静默丢弃，不报错也不告警；② 补上第三条路：按 rowspan/colspan 展开主网格，列→星期、行→节次，对没有上课时间行的段落按位置解析，跨行数即连上的节次（同学这页 41 → 42 个时段，多的就是体育）；③ 判定整体放宽——格子行序不再写死（老版「课名/教师/周次/地点」与体育「课名/周次/教师/地点」都认，判据是周次行后面还剩几行），课名不要求在第一行（`（调0190）` 这类残留会被跳过），一格多门课混排不再因「整格有时间行」而丢课（改为按段落切分），周次行不要求带「周」字（`第3-19` 也认，但排除 `第5-6节`），表格里完全没有「第N节」文字时按「表头后第 n 行 = 第 n 节」推而不是整页放弃，判重键补上教师与地点（同名同节次不同教室的两门课以前会被合并成一条）；④ 单测 131 → 143 条全绿，新增两条真实页面回归（本人 41 时段/8 门课、同学 42 时段含体育，学号姓名已脱敏随仓库当 fixture）与 4 条构造用例；⑤ 版号 6.3 → 6.4",
     "v6.3 · 2026-11-30" to "教务数据补全：培养计划 / 等级考试 / 补考安排：① 学业页新增第 6 个分段「培养」——计划课程、计划总学分、学期数三格统计，按建议修读学期分组列出全部课程（学分、性质、考核方式、周学时、起止周）；这一页教务默认只给第 1 学期，必须 POST 一次表单（学期与课程性质放开到「全部」）才能拿到完整的 21 门，所以同步链路为它单开了一条 GET 取表单令牌 → POST 回填的通道；② 等级考试（名称/总分/听力阅读写作分项/准考证/日期）与补考安排（复用考试卡片样式）并进「考试」段，两者都只在有数据时出现，不再常驻空白小节；③ 修掉一句误导人的报错：补考页原本提示「没找到考试表（可能被重定向到登录页）」，实际是教务这一页自己 302 到 ERROR - 系统繁忙的路由，而错误页正文里并没有 aspxerrorpath 字样、HTTP 客户端又自动跟随了跳转，于是错误页被当成正常页交给解析器；现按正方错误页模板特征（content_no + ERROR）识别并明确报「教务这个页面暂时打不开」，同时把补考页降级为可选页——失败不再写进失败清单；④ 单测 112 → 131 条全绿（培养计划 4 + 等级考试/补考 6 + 错误页 2），CI 新增第 6 条守卫：验签实现不得再用系统 KeyFactory.getInstance(Ed25519)、内置公钥必须是合法 Ed25519 SPKI；⑤ 版号 6.2 → 6.3",
@@ -203,39 +209,17 @@ private fun currentChangelog(): Pair<String, String> {
 @Composable
 fun SettingsScreen() {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var creditsExpanded by rememberSaveable { mutableStateOf(false) }   // 🙏 致谢默认收起
     var showChangelog by rememberSaveable { mutableStateOf(false) }     // 📋 更新日志二级页面
-    var showTimeDialog by remember { mutableStateOf(false) }
-    var showColorPicker by remember { mutableStateOf(false) }
     var showUpdate by rememberSaveable { mutableStateOf(false) }
-    var showPrivacy by remember { mutableStateOf(false) }   // B-4：隐私政策
-    var showResetBg by remember { mutableStateOf(false) }
+    var showPrivacy by remember { mutableStateOf(false) }               // B-4：隐私政策
 
-    val pickBgImage = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            runCatching {
-                val file = File(context.filesDir, "bg_image.jpg")
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    file.outputStream().use { output -> input.copyTo(output) }
-                }
-                // A3：先校验能解码再报成功
-                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                android.graphics.BitmapFactory.decodeFile(file.absolutePath, bounds)
-                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-                    file.delete()
-                    Toast.makeText(context, "背景设置失败：图片无法解析", Toast.LENGTH_SHORT).show()
-                } else {
-                    ThemePrefs.setBgImage(context, file.absolutePath)   // nonce+1，立即刷新
-                    Toast.makeText(context, "背景已更换 ✅（可选裁切方式）", Toast.LENGTH_SHORT).show()
-                }
-            }.onFailure {
-                Toast.makeText(context, "背景设置失败", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
+    // v6.6 方案 A：主页面只留「分组 + 当前值摘要」，具体开关都收进四个二级页。
+    // 原来 8 张大卡平铺，一屏只能看到两张，找东西全靠滑。
+    var showAppearance by rememberSaveable { mutableStateOf(false) }
+    var showSchedulePage by rememberSaveable { mutableStateOf(false) }
+    var showMotionPage by rememberSaveable { mutableStateOf(false) }
+    var showWidgetPage by rememberSaveable { mutableStateOf(false) }
 
     LazyColumn(
         Modifier
@@ -248,267 +232,33 @@ fun SettingsScreen() {
     ) {
         item { ScreenHeader("设置") }
 
-        // ---- 主题模式（三态）----
+        // ---- 个性化（分四个二级页）----
         item {
             AcrylicCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("🌙 深色模式", style = MaterialTheme.typography.titleMedium)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(ThemePrefs.ThemeMode.entries.toList()) { m ->
-                            FilterChip(
-                                selected = ThemePrefs.themeMode.value == m,
-                                onClick = { ThemePrefs.setThemeMode(context, m) },
-                                label = {
-                                    Text(
-                                        when (m) {
-                                            ThemePrefs.ThemeMode.SYSTEM -> "跟随系统"
-                                            ThemePrefs.ThemeMode.LIGHT -> "浅色"
-                                            ThemePrefs.ThemeMode.DARK -> "深色"
-                                        }
-                                    )
-                                },
-                            )
-                        }
-                    }
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable { ThemePrefs.setAcrylic(context, !ThemePrefs.acrylicEnabled.value) },
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("全局亚克力效果（需自定义背景）", style = MaterialTheme.typography.bodySmall)
-                        Switch(
-                            checked = ThemePrefs.acrylicEnabled.value,
-                            onCheckedChange = { ThemePrefs.setAcrylic(context, it) },
-                        )
-                    }
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable { ThemePrefs.setLiquidGlass(context, !ThemePrefs.liquidGlassEnabled.value) },
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("底栏液态玻璃（实时模糊 / 边缘折射 / 选中胶囊）", style = MaterialTheme.typography.bodySmall)
-                        Switch(
-                            checked = ThemePrefs.liquidGlassEnabled.value,
-                            onCheckedChange = { ThemePrefs.setLiquidGlass(context, it) },
-                        )
-                    }
-                }
-            }
-        }
-
-        // ---- 背景 + 裁切 ----
-        item {
-            AcrylicCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("🎨 软件背景", style = MaterialTheme.typography.titleMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                pickBgImage.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                            modifier = Modifier.weight(1f),
-                        ) { Text("选择背景图") }
-                        OutlinedButton(
-                            onClick = { showResetBg = true },   // T8：先弹确认
-                            modifier = Modifier.weight(1f),
-                        ) { Text("恢复默认") }
-                    }
-                    Text("裁切方式（按屏幕尺寸）", style = MaterialTheme.typography.bodySmall)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(ThemePrefs.BgCrop.entries.toList()) { c ->
-                            FilterChip(
-                                selected = ThemePrefs.bgCropMode.value == c,
-                                onClick = { ThemePrefs.setBgCrop(context, c) },
-                                label = {
-                                    Text(
-                                        when (c) {
-                                            ThemePrefs.BgCrop.CENTER -> "居中"
-                                            ThemePrefs.BgCrop.TOP -> "顶部"
-                                            ThemePrefs.BgCrop.BOTTOM -> "底部"
-                                            ThemePrefs.BgCrop.FIT_WIDTH -> "适应宽度"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                    )
-                                },
-                            )
-                        }
-                    }
-                    Text(
-                        "已按当前设备屏幕比例裁切铺满，立即生效。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                    )
-                }
-            }
-        }
-
-        // ---- 主题色：推荐 + 系统 + 调色盘 ----
-        item {
-            AcrylicCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("🎯 主题色", style = MaterialTheme.typography.titleMedium)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        item {
-                            ColorDot(
-                                color = MaterialTheme.colorScheme.primary,
-                                label = "系统",
-                                selected = ThemePrefs.themeColorIndex.value == 0,
-                            ) { ThemePrefs.setColorIndex(context, 0) }
-                        }
-                        // 7 推荐色（显示色=实际生效色，防偏色）
-                        items(ThemePrefs.THEME_COLORS.size) { i ->
-                            val (label, color) = ThemePrefs.THEME_COLORS[i]
-                            ColorDot(
-                                color = com.campusglass.ui.theme.adjustColorStyle(color),
-                                label = label,
-                                selected = ThemePrefs.themeColorIndex.value == i + 1,
-                            ) { ThemePrefs.setColorIndex(context, i + 1) }
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { showColorPicker = true }) {
-                            Text("🎨 调色盘自定义" + if (ThemePrefs.themeColorIndex.value == 8) "（当前生效）" else "")
-                        }
-                    }
-                }
-            }
-        }
-
-        // ---- ✨ 动效（v5.5：手感交给用户自己调，改完立刻生效）----
-        item {
-            AcrylicCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("✨ 动效", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "全应用的动效都从这里取参数：底栏进出、Tab 切换、展开收起、按压回弹。改完立即生效。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                    )
-
-                    Text("动画速度", style = MaterialTheme.typography.bodySmall)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(MotionPrefs.Speed.entries.toList()) { s ->
-                            FilterChip(
-                                selected = MotionPrefs.speed.value == s,
-                                onClick = { MotionPrefs.setSpeed(context, s) },
-                                label = { Text(s.label, style = MaterialTheme.typography.labelSmall) },
-                            )
-                        }
-                    }
-
-                    Text("按压反馈", style = MaterialTheme.typography.bodySmall)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(MotionPrefs.Press.entries.toList()) { p ->
-                            FilterChip(
-                                selected = MotionPrefs.press.value == p,
-                                onClick = { MotionPrefs.setPress(context, p) },
-                                label = { Text(p.label, style = MaterialTheme.typography.labelSmall) },
-                            )
-                        }
-                    }
-
-                    Text("Tab 切换", style = MaterialTheme.typography.bodySmall)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(MotionPrefs.TabStyle.entries.toList()) { t ->
-                            FilterChip(
-                                selected = MotionPrefs.tabStyle.value == t,
-                                onClick = { MotionPrefs.setTabStyle(context, t) },
-                                label = { Text(t.label, style = MaterialTheme.typography.labelSmall) },
-                            )
-                        }
-                    }
-
-                    MotionSwitchRow(
-                        title = "减少动效",
-                        desc = "无障碍选项：去掉位移与缩放，只保留短淡入淡出",
-                        checked = MotionPrefs.reduceMotion.value,
-                    ) { MotionPrefs.setReduceMotion(context, it) }
-
-                    // 实时预览：不用退出去别的页面试手感
-                    val m = motionSpec()
-                    var previewOpen by remember { mutableStateOf(false) }
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .pressable(pressedScale = 0.95f) { previewOpen = !previewOpen },
-                    ) {
-                        Column(Modifier.padding(12.dp)) {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text("按一下预览（按住能看到按压反馈）", style = MaterialTheme.typography.bodySmall)
-                                Text(
-                                    if (previewOpen) "▴" else "▾",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                            AnimatedVisibility(
-                                visible = previewOpen,
-                                enter = m.revealEnter,
-                                exit = m.revealExit,
-                            ) {
-                                Text(
-                                    "展开 / 收起就是这个手感；底栏进出、Tab 切换、各处折叠都用同一套令牌。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
-                                    modifier = Modifier.padding(top = 8.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = { MotionPrefs.reset(context) },
-                        enabled = !MotionPrefs.isDefault(),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("恢复默认动效") }
-                }
-            }
-        }
-
-        // ---- 个性化 ----
-        item {
-            AcrylicCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("⚙️ 个性化", style = MaterialTheme.typography.titleMedium)
-                    Text("课表字号", style = MaterialTheme.typography.bodySmall)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(listOf("小", "中", "大").withIndex().toList()) { (i, t) ->
-                            FilterChip(
-                                selected = ThemePrefs.scheduleFontScale.value == i,
-                                onClick = { ThemePrefs.setFontScale(context, i) },
-                                label = { Text(t) },
-                            )
-                        }
-                    }
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable { ThemePrefs.setShowWeekend(context, !ThemePrefs.showWeekend.value) },
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("课表显示周六/周日", style = MaterialTheme.typography.bodySmall)
-                        Switch(
-                            checked = ThemePrefs.showWeekend.value,
-                            onCheckedChange = { ThemePrefs.setShowWeekend(context, it) },
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = { showTimeDialog = true },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("⏰ 节次时间设置 / 每天上课节数 / 学期起始日") }
+                Column {
+                    SettingNavRow(
+                        icon = Icons.Filled.Palette,
+                        title = "外观",
+                        summary = appearanceSummary(),
+                    ) { showAppearance = true }
+                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                    SettingNavRow(
+                        icon = Icons.Filled.School,
+                        title = "课表",
+                        summary = scheduleSummary(),
+                    ) { showSchedulePage = true }
+                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                    SettingNavRow(
+                        icon = Icons.Filled.Animation,
+                        title = "动效",
+                        summary = motionSummary(),
+                    ) { showMotionPage = true }
+                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                    SettingNavRow(
+                        icon = Icons.Filled.Widgets,
+                        title = "桌面小部件",
+                        summary = "今日课表 · 取件身份码 · 一键添加",
+                    ) { showWidgetPage = true }
                 }
             }
         }
@@ -559,25 +309,6 @@ fun SettingsScreen() {
                     )
                     if (showUpdate) {
                         UpdateDialog(onDismiss = { showUpdate = false })
-                    }
-                    if (showResetBg) {
-                        androidx.compose.material3.AlertDialog(
-                            onDismissRequest = { showResetBg = false },
-                            title = { Text("恢复默认背景？") },
-                            text = { Text("将移除自定义背景图并删除本机图片文件，确定吗？") },
-                            confirmButton = {
-                                TextButton(onClick = {
-                                    val oldPath = ThemePrefs.bgImagePath.value
-                                    ThemePrefs.setBgImage(context, "")
-                                    runCatching { if (oldPath.isNotBlank()) java.io.File(oldPath).delete() }
-                                    showResetBg = false
-                                    Toast.makeText(context, "已恢复默认背景并清理图片", Toast.LENGTH_SHORT).show()
-                                }) { Text("确定") }
-                            },
-                            dismissButton = {
-                                TextButton(onClick = { showResetBg = false }) { Text("取消") }
-                            },
-                        )
                     }
                     Text("🔔 启动时自动检查更新", style = MaterialTheme.typography.bodyMedium)
                     Text(
@@ -656,12 +387,8 @@ fun SettingsScreen() {
         }
 
         // ---- 致谢（默认收起 + 展开/收起动画）----
-        // 设置页底部原本平铺 9 张致谢卡片，把页面拉得很长；改为默认折叠，
-        // 想看的人点一下展开，不影响正常设置流程。
-        //
         // 整块塞进**一个 item**：AnimatedVisibility 没法在 LazyListScope 里包住 items，
         // 而 9 张卡片本来也不需要懒加载。
-        // 展开 = 从上往下撑开 + 淡入；收起 = 向上收拢 + 淡出；箭头旋转 180°（比直接换 ▾/▴ 字符顺滑）。
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val m = motionSpec()
@@ -689,8 +416,6 @@ fun SettingsScreen() {
                             .rotate(arrowRot),
                     )
                 }
-                // 展开/收起统一走 Motion 令牌：展开带一点回弹（内容"弹"出来），收起走高阻尼快速收拢。
-                // 手写 tween 的问题是中段匀速感明显，和底栏、Tab 切换的手感割裂。
                 AnimatedVisibility(
                     visible = creditsExpanded,
                     enter = m.revealEnter,
@@ -729,20 +454,53 @@ fun SettingsScreen() {
         }
     }
 
-    if (showTimeDialog) {
-        PeriodTimesDialog(onDismiss = { showTimeDialog = false })
-    }
-    if (showColorPicker) {
-        ColorPickerDialog(onDismiss = { showColorPicker = false })
-    }
     if (showChangelog) {
         ChangelogPage(onClose = { showChangelog = false })
     }
+    if (showAppearance) AppearancePage(onClose = { showAppearance = false })
+    if (showSchedulePage) ScheduleSettingPage(onClose = { showSchedulePage = false })
+    if (showMotionPage) MotionSettingPage(onClose = { showMotionPage = false })
+    if (showWidgetPage) WidgetSettingPage(onClose = { showWidgetPage = false })
+}
+
+/** 主页面「外观」那一行的当前值摘要（改完二级页返回时自动跟着变，因为读的是状态） */
+private fun appearanceSummary(): String {
+    val mode = when (ThemePrefs.themeMode.value) {
+        ThemePrefs.ThemeMode.SYSTEM -> "跟随系统"
+        ThemePrefs.ThemeMode.LIGHT -> "浅色"
+        ThemePrefs.ThemeMode.DARK -> "深色"
+    }
+    val bg = if (ThemePrefs.bgImagePath.value.isBlank()) "默认背景" else "自定义背景"
+    val glass = if (ThemePrefs.liquidGlassEnabled.value) "液态玻璃底栏" else "普通底栏"
+    return mode + " · " + bg + " · " + glass
+}
+
+/** 主页面「课表」那一行：字号 + 格子内容 + 周末 */
+private fun scheduleSummary(): String {
+    val sp = ThemePrefs.scheduleFontSp.value
+    val spText = if (sp % 1f == 0f) sp.toInt().toString() + " sp" else sp.toString() + " sp"
+    val content = when (ThemePrefs.cellContent.value) {
+        ThemePrefs.CellContent.All -> "课名+地点+教师"
+        ThemePrefs.CellContent.NameLocation -> "课名+地点"
+        ThemePrefs.CellContent.NameOnly -> "只显示课名"
+    }
+    val weekend = if (ThemePrefs.showWeekend.value) "含周末" else "工作日"
+    return spText + " · " + content + " · " + weekend
+}
+
+/** 主页面「动效」那一行 */
+private fun motionSummary(): String {
+    val parts = mutableListOf(
+        "速度 " + MotionPrefs.speed.value.label,
+        "按压 " + MotionPrefs.press.value.label,
+    )
+    if (MotionPrefs.reduceMotion.value) parts.add("减少动效")
+    return parts.joinToString(" · ")
 }
 
 /** 动效卡片里「标题 + 说明 + 开关」的一行（两块开关共用，省得重复写 Row） */
 @Composable
-private fun MotionSwitchRow(
+internal fun MotionSwitchRow(
     title: String,
     desc: String,
     checked: Boolean,
@@ -766,7 +524,7 @@ private fun MotionSwitchRow(
 }
 
 @Composable
-private fun ColorDot(color: Color, label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun ColorDot(color: Color, label: String, selected: Boolean, onClick: () -> Unit) {
     // 选中态动画：色点放大 6% + 描一圈边。原来只有文字变粗，选中的是哪个圈很不明显。
     val m = motionSpec()
     val sel by animateFloatAsState(
@@ -812,7 +570,7 @@ private fun ColorDot(color: Color, label: String, selected: Boolean, onClick: ()
 
 /** 调色盘：色彩风格（小米风格）+ 色温 + RGB 自定义 */
 @Composable
-private fun ColorPickerDialog(onDismiss: () -> Unit) {
+internal fun ColorPickerDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val base = ThemePrefs.customColor.value
     var r by remember { mutableFloatStateOf(base.red * 255f) }
@@ -885,7 +643,7 @@ private fun ColorPickerDialog(onDismiss: () -> Unit) {
 
 /** 节次时间 / 每天节数 / 学期起始日 */
 @Composable
-private fun PeriodTimesDialog(onDismiss: () -> Unit) {
+internal fun PeriodTimesDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val times = remember { mutableStateOf(PeriodTable.all(context)) }
     var perDayState by remember { mutableIntStateOf(PeriodTable.periodsPerDay(context)) }
