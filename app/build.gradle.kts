@@ -14,8 +14,8 @@ android {
         // C-2（审查 v4.10）：targetSdk 收敛到 36（API 37 编译环境非 REL，行为变更未经真机回归）
         minSdk = 31
         targetSdk = 36
-        versionCode = 100
-        versionName = "6.6"
+        versionCode = 101
+        versionName = "6.7"
         vectorDrawables.useSupportLibrary = true
     }
 

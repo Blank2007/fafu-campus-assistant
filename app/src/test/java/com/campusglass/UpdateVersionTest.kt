@@ -1,6 +1,13 @@
 package com.campusglass
 
+import com.campusglass.update.CHANNEL_GITHUB
+import com.campusglass.update.CHANNEL_GITEE
+import com.campusglass.update.ChannelUnavailable
+import com.campusglass.update.RawAsset
+import com.campusglass.update.RawRelease
+import com.campusglass.update.chooseRelease
 import com.campusglass.update.compareVersion
+import com.campusglass.update.decideUpdate
 import com.campusglass.update.plainNotes
 import com.campusglass.update.releasePageUrl
 import com.campusglass.update.verParts
@@ -173,5 +180,128 @@ class UpdateVersionTest {
             "https://github.com/Blank2007/fafu-campus-assistant/releases/tag/v"))
         assertTrue(releasePageUrl("1".repeat(80)).length < 140)
     }
-}
 
+    // ---------- v6.7：多渠道（Gitee 主 / GitHub 备）的挑选与决策 ----------
+
+    private fun asset(name: String, url: String? = "https://e/" + name, sha: String? = null) =
+        RawAsset(name = name, url = url, sha256 = sha)
+
+    private fun release(
+        tag: String,
+        prerelease: Boolean = false,
+        body: String = "",
+        assets: List<RawAsset> = listOf(
+            asset("FAFU-Campus-Assistant-" + tag + ".apk"),
+            asset("FAFU-Campus-Assistant-" + tag + ".apk.sig"),
+        ),
+    ) = RawRelease(tag = tag, body = body, prerelease = prerelease, assets = assets)
+
+    /** 断言抛 ChannelUnavailable，并返回原因文案 */
+    private fun unavailable(block: () -> Unit): String {
+        try {
+            block()
+        } catch (e: ChannelUnavailable) {
+            return e.reason
+        }
+        throw AssertionError("预期抛 ChannelUnavailable，实际没有")
+    }
+
+    @Test
+    fun chooseRelease_skipsPrereleaseAndIncompleteAssets() {
+        // Gitee 的 /releases/latest 会把 beta 当最新（实测），而且发布到一半的版本可能缺 .apk.sig，
+        // 这两类都必须跳过，否则用户点更新装不上
+        val list = listOf(
+            release("v6.9", prerelease = true),
+            release("v6.8", assets = listOf(asset("a.apk"))),
+            release("v6.7"),
+            release("v6.6"),
+        )
+        assertEquals("v6.7", chooseRelease(list).tag)
+    }
+
+    @Test
+    fun chooseRelease_throwsWhenNoUsableRelease() {
+        val r = unavailable { chooseRelease(listOf(release("v6.9", prerelease = true))) }
+        assertTrue("got:[" + r + "]", r.contains("还没有可用的正式版"))
+        val r2 = unavailable { chooseRelease(emptyList()) }
+        assertTrue("got:[" + r2 + "]", r2.contains("还没有可用的正式版"))
+        // 只有 apk、没有签名文件也不算
+        val r3 = unavailable { chooseRelease(listOf(release("v6.7", assets = listOf(asset("x.apk"))))) }
+        assertTrue("got:[" + r3 + "]", r3.contains("还没有可用的正式版"))
+    }
+
+    @Test
+    fun decideUpdate_sameVersionSaysUpToDate() {
+        val ch = CHANNEL_GITEE
+        val c = decideUpdate(ch, release("v6.6"), "6.6")
+        assertEquals(null, c.newTag)
+        assertTrue("got:[" + c.message + "]", c.message.contains("已是最新版本"))
+        assertEquals("Gitee", c.channel)
+        assertEquals(ch.webRepo, c.webRepo)
+        // 老版本（当前版本更高）同样走这句，不能提示降级
+        val older = decideUpdate(ch, release("v6.5"), "6.6")
+        assertEquals(null, older.newTag)
+    }
+
+    @Test
+    fun decideUpdate_newerVersionCarriesBothAssetUrls() {
+        val ch = CHANNEL_GITHUB
+        val body = "## 更新内容" + "\n" + "\n" + "- 修好了 A" + "\n" + "- 新增 B"
+        val c = decideUpdate(ch, release("v6.7", body = body), "6.6")
+        assertEquals("6.7", c.newTag)
+        assertEquals("FAFU-Campus-Assistant-v6.7.apk", c.fileName)
+        assertEquals("https://e/FAFU-Campus-Assistant-v6.7.apk", c.downloadUrl)
+        assertEquals("https://e/FAFU-Campus-Assistant-v6.7.apk.sig", c.sigUrl)
+        assertEquals("GitHub", c.channel)
+        assertEquals(ch.webRepo, c.webRepo)
+        assertTrue("got:[" + c.message + "]", c.message.contains("发现新版本 v6.7"))
+        assertTrue("got:[" + c.message + "]", c.message.contains("更新日志"))
+        assertTrue("got:[" + c.message + "]", c.message.contains("修好了 A"))
+        assertTrue("got:[" + c.message + "]", !c.message.contains("##"))
+    }
+
+    @Test
+    fun decideUpdate_throwsWhenSignatureAssetMissing() {
+        // 只有 apk 没有 .apk.sig：老版本 App 会拒绝安装，宁可不提示更新
+        val r = unavailable {
+            decideUpdate(CHANNEL_GITEE, release("v6.7", assets = listOf(asset("a.apk"))), "6.6")
+        }
+        assertTrue("got:[" + r + "]", r.contains("没传齐"))
+        // 资产网址为 null（被删掉的附件）同样不算
+        val r2 = unavailable {
+            decideUpdate(
+                CHANNEL_GITEE,
+                release("v6.7", assets = listOf(asset("a.apk"), asset("a.apk.sig", url = null))),
+                "6.6",
+            )
+        }
+        assertTrue("got:[" + r2 + "]", r2.contains("没传齐"))
+    }
+
+    @Test
+    fun releasePageUrl_usesTheChannelThatAnswered() {
+        // 结果来自 Gitee 就落到 Gitee 的发布页（国内打开快）
+        assertEquals(
+            "https://gitee.com/Void_Blank2007/fafu-campus-assistant/releases/tag/v6.7",
+            releasePageUrl("6.7", CHANNEL_GITEE.webRepo),
+        )
+        assertEquals(
+            "https://gitee.com/Void_Blank2007/fafu-campus-assistant/releases/latest",
+            releasePageUrl(null, CHANNEL_GITEE.webRepo),
+        )
+        // 传 null 时保持老行为 → GitHub
+        assertEquals(
+            "https://github.com/Blank2007/fafu-campus-assistant/releases/tag/v6.7",
+            releasePageUrl("6.7", null),
+        )
+        // 只接受 https：http:// 或空串都退回 GitHub，防止被塞进别的地址
+        assertEquals(
+            "https://github.com/Blank2007/fafu-campus-assistant/releases/tag/v6.7",
+            releasePageUrl("6.7", "http://evil.example.com"),
+        )
+        assertEquals(
+            "https://github.com/Blank2007/fafu-campus-assistant/releases/tag/v6.7",
+            releasePageUrl("6.7", "   "),
+        )
+    }
+}

@@ -1,6 +1,7 @@
 package com.campusglass.update
 
 import com.campusglass.BuildConfig
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -13,103 +14,235 @@ data class UpdateCheck(
     val fileName: String? = null,
     val sha256: String? = null,
     val sigUrl: String? = null,      // B-2：Ed25519 签名资产地址
+    val channel: String? = null,     // v6.7：这次结果来自哪个发布渠道（Gitee / GitHub）
+    val webRepo: String? = null,     // v6.7：「浏览器下载」用哪个仓库的网页地址
 )
 
 /**
- * 检查更新：读 GitHub Releases 最新版（带 User-Agent + 重试；GitHub API 强制要求 UA）。
+ * v6.7：发布渠道。
+ *
+ * 用户在国内，GitHub 的 API 与资产 CDN 经常连不上（历史版检查更新失败多半是这个原因），
+ * 所以主通道换成 Gitee，GitHub 降为备用。**GitHub 通道不能停**：v6.6 及更早的版本里
+ * checkUpdate() 写死了 GitHub 地址，那些装机还在跑老代码，只能靠 GitHub 拿到更新。
+ *
+ * 两个渠道的接口差异（实测，别按 GitHub 的假设写 Gitee）：
+ * - Gitee 的 /releases/latest **不排除预发布**（实测别人仓库返回的是 beta），
+ *   所以 Gitee 走列表接口，自己挑「第一条 prerelease=false 且安装包与签名都在的」；
+ * - Gitee 的资产对象**没有 digest**，拿不到 sha256，完整性只能靠配套的 .apk.sig（Ed25519）验签；
+ * - Gitee 的 /releases/tags/{tag} 在「不存在」时返回 200 + 正文 null（不是 404），别拿状态码当存在性。
+ */
+internal data class ReleaseChannel(
+    val name: String,
+    val url: String,
+    val webRepo: String,
+    /** true = URL 返回发布列表，需要自己挑稳定版；false = URL 直接返回单个最新发布 */
+    val picksStableFromList: Boolean,
+)
+
+internal val CHANNEL_GITEE = ReleaseChannel(
+    name = "Gitee",
+    url = "https://gitee.com/api/v5/repos/Void_Blank2007/fafu-campus-assistant/releases?per_page=20&direction=desc",
+    webRepo = "https://gitee.com/Void_Blank2007/fafu-campus-assistant",
+    picksStableFromList = true,
+)
+
+internal val CHANNEL_GITHUB = ReleaseChannel(
+    name = "GitHub",
+    url = "https://api.github.com/repos/Blank2007/fafu-campus-assistant/releases/latest",
+    webRepo = "https://github.com/Blank2007/fafu-campus-assistant",
+    picksStableFromList = false,
+)
+
+/** 按顺序试：主通道（Gitee）不通或没传齐资产时自动落回备用通道（GitHub） */
+internal val CHANNELS = listOf(CHANNEL_GITEE, CHANNEL_GITHUB)
+
+/** 某个渠道这轮用不了（不是致命错误，换下一个渠道） */
+internal class ChannelUnavailable(val reason: String) : Exception(reason)
+
+/** 一个发布（从渠道 JSON 里读出来的最小集合，与 org.json 解耦，方便单测） */
+internal data class RawAsset(val name: String, val url: String?, val sha256: String?)
+internal data class RawRelease(
+    val tag: String,
+    val body: String,
+    val prerelease: Boolean,
+    val assets: List<RawAsset>,
+)
+
+/**
+ * 检查更新：按 [CHANNELS] 顺序问各渠道的最新发布。
  *
  * 从 SettingsScreen 抽出（v4.18），供「设置页手动检查」与「启动时自动检查」共用，
  * 避免两处各写一份解析逻辑（旧版曾因 assets 取值顺序出过误取问题）。
+ * v6.7 起支持多渠道，结果里带 channel/webRepo，供「浏览器下载」落到对应平台。
  */
 fun checkUpdate(): UpdateCheck {
-    val url = "https://api.github.com/repos/Blank2007/fafu-campus-assistant/releases/latest"
-    var lastErr = ""
+    val current = BuildConfig.VERSION_NAME
+    val failures = ArrayList<String>()
+    for (ch in CHANNELS) {
+        try {
+            return queryChannel(ch, current)
+        } catch (e: ChannelUnavailable) {
+            failures += ch.name + "：" + e.reason
+        } catch (e: Exception) {
+            failures += ch.name + "：" + friendlyError(e)
+        }
+    }
+    return UpdateCheck(
+        "检查失败：" + failures.joinToString("；") + "（可能是网络不畅，可直接点「浏览器下载」查看）",
+        null,
+    )
+}
+
+/** 问一个渠道：成功返回结果；用不了就抛 [ChannelUnavailable] 让上层换下一个 */
+private fun queryChannel(ch: ReleaseChannel, current: String): UpdateCheck {
+    val text = httpGet(ch.url) ?: throw ChannelUnavailable("接口没有返回内容")
+    return parseChannelBody(ch, text, current)
+}
+
+/** 渠道 JSON 文本 → 检查结果（HTTP 之外的部分全在这里，逻辑可单测） */
+internal fun parseChannelBody(ch: ReleaseChannel, text: String, current: String): UpdateCheck =
+    decideUpdate(ch, chooseRelease(parseReleases(text)), current)
+
+/** 渠道 JSON → 发布列表（单个对象的响应也包成一元列表；Gitee 的列表是倒序） */
+internal fun parseReleases(text: String): List<RawRelease> {
+    val trimmed = text.trim()
+    if (trimmed.startsWith("[")) {
+        val arr = JSONArray(trimmed)
+        val out = ArrayList<RawRelease>(arr.length())
+        for (i in 0 until arr.length()) {
+            arr.optJSONObject(i)?.let { out += toRawRelease(it) }
+        }
+        return out
+    }
+    // 单个对象；正文是 "null"（Gitee 查不到时的返回）就当空列表
+    val obj = runCatching { JSONObject(trimmed) }.getOrNull() ?: return emptyList()
+    return listOf(toRawRelease(obj))
+}
+
+private fun toRawRelease(o: JSONObject): RawRelease {
+    val assets = ArrayList<RawAsset>()
+    val assetsArr = o.optJSONArray("assets")
+    if (assetsArr != null) {
+        for (i in 0 until assetsArr.length()) {
+            val a = assetsArr.optJSONObject(i) ?: continue
+            assets += RawAsset(
+                name = a.optString("name", ""),
+                url = a.optString("browser_download_url").ifBlank { null },
+                sha256 = a.optString("digest").removePrefix("sha256:").ifBlank { null },
+            )
+        }
+    }
+    return RawRelease(
+        tag = o.optString("tag_name", ""),
+        body = o.optString("body", "").trim(),
+        prerelease = o.optBoolean("prerelease", false),
+        assets = assets,
+    )
+}
+
+/**
+ * 从渠道返回的发布里挑一条能用的：
+ * - 跳过预发布（Gitee 的 latest 会把 beta 当最新）；
+ * - 跳过资产没传齐的（发布到一半那种：只有 apk 没 .apk.sig，老用户点更新会被拒绝安装）；
+ * - 列表按发布倒序，所以第一条满足条件的通常就是最新正式版。
+ */
+internal fun chooseRelease(list: List<RawRelease>): RawRelease {
+    for (r in list) {
+        if (r.prerelease || r.tag.isBlank()) continue
+        if (hasApk(r) && hasSig(r)) return r
+    }
+    throw ChannelUnavailable("这个渠道还没有可用的正式版")
+}
+
+private fun hasApk(r: RawRelease) = r.assets.any { it.name.endsWith(".apk") && it.url != null }
+private fun hasSig(r: RawRelease) = r.assets.any { it.name.endsWith(".apk.sig") && it.url != null }
+
+/**
+ * 选定发布 + 当前版本 → 检查结果。
+ *
+ * @throws ChannelUnavailable 资产没传齐（换下一个渠道，绝不返回一个「能查到但不能装」的结果）
+ */
+internal fun decideUpdate(ch: ReleaseChannel, r: RawRelease, current: String): UpdateCheck {
+    val latest = r.tag.removePrefix("v").removePrefix("V")
+    if (latest.isBlank()) throw ChannelUnavailable("没解析到版本号")
+    // B-2：按名称匹配 .apk 与配套 .apk.sig（不盲取 assets[0]，防资产顺序变化误取）
+    val apk = r.assets.firstOrNull { it.name.endsWith(".apk") && it.url != null }
+    val sig = r.assets.firstOrNull { it.name.endsWith(".apk.sig") && it.url != null }
+    if (apk == null || sig == null) throw ChannelUnavailable("这一版没传齐安装包与签名文件")
+
+    val cmp = compareVersion(verParts(latest), verParts(current))
+    return when {
+        // SET-4：数字段比大小（兼容 3.2 / v3.2.0 / 3.2.zilyf 等写法），旧版不再误报
+        cmp <= 0 -> UpdateCheck(
+            "已是最新版本（v" + current + "）✅",
+            null,
+            channel = ch.name,
+            webRepo = ch.webRepo,
+        )
+        else -> UpdateCheck(
+            "发现新版本 v" + latest + "（当前 v" + current + "）" +
+                // v6.2：发布说明是 markdown（含 "## "、"**"、表格），原样塞进弹窗会满屏
+                // 星号和竖线，读不成句。这里只做去标记的轻量净化，正文一字不删。
+                (if (r.body.isNotBlank()) "\n\n📋 更新日志：\n" + plainNotes(r.body).take(800) else ""),
+            latest,
+            apk.url,
+            apk.name.replace(Regex("[^A-Za-z0-9._-]"), "_"),
+            apk.sha256,
+            sig.url,
+            ch.name,
+            ch.webRepo,
+        )
+    }
+}
+
+/** 带 User-Agent 与一次重试的 GET（两个平台的 API 都强制要 UA；国内网络抖动时重试一次很值） */
+private fun httpGet(url: String): String? {
+    var lastError: Exception? = null
     repeat(2) {
-        runCatching {
+        try {
             val conn = URL(url).openConnection() as HttpURLConnection
             conn.connectTimeout = 12_000
             conn.readTimeout = 12_000
             conn.requestMethod = "GET"
             conn.setRequestProperty("User-Agent", "FAFU-Campus-Assistant/" + BuildConfig.VERSION_NAME)   // SET-4
-            conn.setRequestProperty("Accept", "application/vnd.github+json")
+            conn.setRequestProperty("Accept", "application/json")
             val code = conn.responseCode
             if (code == 404) {
                 conn.disconnect()
-                lastErr = "未找到发布信息"
-                return@runCatching
+                throw ChannelUnavailable("这个渠道还没有发布")
             }
-            if (code == 403) {
+            if (code == 403 || code == 429) {
                 // T7：限流专属文案 + 尊重 Retry-After
                 val wait = conn.getHeaderField("Retry-After")?.toLongOrNull()?.coerceIn(1, 5) ?: 2
                 conn.disconnect()
-                lastErr = "GitHub 接口限流，请 ${wait}s 后再试"
-                Thread.sleep(wait * 1000)
-                return@runCatching
+                throw ChannelUnavailable("接口限流，请 " + wait + "s 后再试")
             }
             if (code != 200) {
                 conn.disconnect()
-                lastErr = "HTTP $code"
-                return@runCatching
+                throw ChannelUnavailable("HTTP " + code)
             }
-            val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+            val text = conn.inputStream.bufferedReader().use { it.readText() }
             conn.disconnect()
-            val latest = json.optString("tag_name", "").removePrefix("v").removePrefix("V")
-            val body = json.optString("body", "").trim()      // 更新日志
-            // U7：下载地址/文件名/sha256 来自 API 资产（不硬编码）
-            // B-2：按名称匹配 .apk 与配套 .apk.sig（不盲取 assets[0]，防资产顺序变化误取）
-            val assetsArr = json.optJSONArray("assets")
-            var apkObj: JSONObject? = null
-            var sigObj: JSONObject? = null
-            if (assetsArr != null) {
-                for (i in 0 until assetsArr.length()) {
-                    val o = assetsArr.optJSONObject(i) ?: continue
-                    val n = o.optString("name")
-                    if (n.endsWith(".apk") && apkObj == null) apkObj = o
-                    if (n.endsWith(".apk.sig")) sigObj = o
-                }
-            }
-            val a0 = apkObj
-            val assetUrl = a0?.optString("browser_download_url")?.ifBlank { null }
-            val assetName = a0?.optString("name")?.ifBlank { null }
-                ?.replace(Regex("[^A-Za-z0-9._-]"), "_")
-            val assetSha = a0?.optString("digest")?.removePrefix("sha256:")?.ifBlank { null }
-            val sigUrl = sigObj?.optString("browser_download_url")?.ifBlank { null }
-            val current = BuildConfig.VERSION_NAME
-            // SET-4：数字段比大小（兼容 3.2 / v3.2.0 / 3.2.zilyf 等写法），旧版不再误报
-            val a = verParts(latest); val b = verParts(current)
-            val cmp = (0 until maxOf(a.size, b.size)).fold(0) { acc, i ->
-                if (acc != 0) acc else (a.getOrElse(i) { 0 } - b.getOrElse(i) { 0 })
-            }
-            return when {
-                latest.isBlank() -> UpdateCheck("没获取到版本信息，请稍后再试", null)
-                cmp <= 0 -> UpdateCheck("已是最新版本（v$current）✅", null)
-                else -> UpdateCheck(
-                    "发现新版本 v$latest（当前 v$current）" +
-                        // v6.2：发布说明是 markdown（含 "## "、"**"、"|" 表格），原样塞进弹窗会满屏
-                        // 星号和竖线，读不成句。这里只做去标记的轻量净化，正文一字不删。
-                        if (body.isNotBlank()) "\n\n📋 更新日志：\n" + plainNotes(body).take(800) else "",
-                    latest,
-                    assetUrl,
-                    assetName,
-                    assetSha,
-                    sigUrl,
-                )
-            }
-        }.onFailure {
-            // v6.2：区分失败原因，用户才知道是自己网络的事还是 App 的事
-            lastErr = when (it) {
-                is java.net.UnknownHostException ->
-                    "连不上 GitHub（域名解析失败，可能需要用代理或换网络）"
-                is java.net.SocketTimeoutException -> "连接 GitHub 超时"
-                else -> it.message ?: "网络异常"
-            }
+            return text
+        } catch (e: ChannelUnavailable) {
+            throw e
+        } catch (e: Exception) {
+            lastError = e
         }
     }
-    return UpdateCheck("检查失败：$lastErr（可能是网络不畅，可直接点「浏览器下载」查看）", null)
+    throw ChannelUnavailable(friendlyError(lastError))
+}
+
+/** v6.2：区分失败原因，用户才知道是自己网络的事还是 App 的事 */
+private fun friendlyError(e: Exception?): String = when (e) {
+    is java.net.UnknownHostException -> "域名解析失败（网络或代理问题）"
+    is java.net.SocketTimeoutException -> "连接超时"
+    null -> "未知错误"
+    else -> e.message ?: "网络异常"
 }
 
 /** v6.2：「## 更新内容」区块（发版时写给用户看的那段） */
-private val USER_BLOCK_RE = Regex("(?ms)^##[ \\t]*更新内容[ \\t]*$(.*?)(?=^##[ \\t]|\\z)")
+private val USER_BLOCK_RE = Regex("(?ms)^##[ \\t]*更新内容[ \\t]*\$(.*?)(?=^##[ \\t]|\\z)")
 
 /**
  * v6.2：取发布说明里的「正文日志」，并去掉 markdown 标记。
@@ -119,7 +252,7 @@ private val USER_BLOCK_RE = Regex("(?ms)^##[ \\t]*更新内容[ \\t]*$(.*?)(?=^#
  *    Ed25519 签名哈希。这段对用户没有意义（用户原话：只要体现日志就行，版本号/签名别写），
  *    所以从第一个二级标题（「## 一、这一版做了什么」）起截取，前面整段丢掉。
  *    若发布说明本来就没有二级标题（旧版就一句话），则原样保留。
- * 2. GitHub 的 body 是 markdown：标题有 "#"、加粗有 "**"、列表有 "- "、表格用 "|"。
+ * 2. API 的 body 是 markdown：标题有 "#"、加粗有 "**"、列表有 "- "、表格用 "|"。
  *    直接摆进 AlertDialog 像乱码，这里把标记换成正常排版，文字一个不删。
  */
 internal fun plainNotes(md: String): String {
@@ -144,7 +277,7 @@ internal fun plainNotes(md: String): String {
 /** SET-4：把版本串拆成数字段，用于比较（兼容 3.2 / v3.2.0 / 3.2.zilyf） */
 internal fun verParts(s: String): List<Int> = s.split(Regex("[^0-9]+")).mapNotNull { it.toIntOrNull() }
 
-/** 仓库地址（网页）。检查更新只走 API，网页地址只给「浏览器下载」用 */
+/** 备用渠道（GitHub）的仓库地址：只给「浏览器下载」兜底用，也是老版本 App 唯一认的地址 */
 internal const val REPO_WEB = "https://github.com/Blank2007/fafu-campus-assistant"
 
 /**
@@ -153,14 +286,17 @@ internal const val REPO_WEB = "https://github.com/Blank2007/fafu-campus-assistan
  * 用户实测：点了「浏览器下载」打开的是 Releases 列表（一长串历史版本，还得自己找最新那条），
  * 期望的是直接看到这一版的说明与两个资产。
  *
- * - 有版本号 → 该版本的 tag 页 /releases/tag/v<tag>（GitHub 的 tag 名带 v，而 API 回来的
+ * - 有版本号 → 该版本的 tag 页 /releases/tag/v<tag>（两个平台的 tag 名都带 v，而 API 回来的
  *   tag_name 已去掉 v，这里补回去）
- * - 没有版本号（检查失败 / 限流 / 已是最新版）→ /releases/latest，GitHub 会 302 到最新那版，
- *   依然不是列表页
+ * - 没有版本号（检查失败 / 限流 / 已是最新版）→ /releases/latest，平台会跳到最新那版
+ *
+ * v6.7：多了一个 [webRepo] —— 结果来自 Gitee 就落到 Gitee 的发布页（国内打开快），
+ * 传 null 时退回 GitHub（老行为）。webRepo 只接受 https 地址，防止被塞进奇怪的东西。
  *
  * tag 会做与下载地址同级别的白名单净化（防注入、限长）。
  */
-fun releasePageUrl(tag: String?): String {
+fun releasePageUrl(tag: String?, webRepo: String? = null): String {
+    val base = webRepo?.trim()?.takeIf { it.startsWith("https://") && it.length < 120 } ?: REPO_WEB
     val t = tag?.trim()
         ?.removePrefix("v")?.removePrefix("V")
         ?.replace(Regex("[^A-Za-z0-9._-]"), "")
@@ -168,7 +304,7 @@ fun releasePageUrl(tag: String?): String {
         // 净化后可能只剩 ".." 之类（输入是 "../.."），那不是一个版本号，退回 latest
         ?.takeIf { raw -> raw.any { it.isLetterOrDigit() } }
         .orEmpty()
-    return if (t.isEmpty()) "$REPO_WEB/releases/latest" else "$REPO_WEB/releases/tag/v$t"
+    return if (t.isEmpty()) base + "/releases/latest" else base + "/releases/tag/v" + t
 }
 
 /** 版本比较：a > b 返回正数 */
