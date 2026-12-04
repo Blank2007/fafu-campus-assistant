@@ -91,6 +91,9 @@ object EduParser {
         missTable: String,
         missHeader: String,
     ): List<Exam> {
+        // 空串 = 这一页根本没抓到（被评教拦住 / 网络失败 / 会话过期），失败原因已经在
+        // 同步结果页单独说过了。这里再报一句「页面结构变了」只会让人以为教务改版（v6.5 修）。
+        if (html.isBlank()) return emptyList()
         val table = HtmlLite.findTableById(html, "DataGrid1")
         if (table == null) {
             warnings += missTable
@@ -172,6 +175,9 @@ object EduParser {
      * 只有表头结构对不上才提示。四六级各分项成绩只在大表里有，别把「成绩」和「综合成绩」混成一个字段。
      */
     fun parseLevels(html: String, warnings: MutableList<String>): List<LevelExam> {
+        // 空串 = 这一页根本没抓到（被评教拦住 / 网络失败 / 会话过期），失败原因已经在
+        // 同步结果页单独说过了。这里再报一句「页面结构变了」只会让人以为教务改版（v6.5 修）。
+        if (html.isBlank()) return emptyList()
         val table = HtmlLite.findTableById(html, "DataGrid1")
         if (table == null) {
             warnings += "等级考试页里没找到成绩表（可能被重定向到登录页），本轮没有更新等级考试"
@@ -227,6 +233,9 @@ object EduParser {
     )
 
     fun parseGrades(html: String, warnings: MutableList<String>): GradeSheet {
+        // 空串 = 这一页根本没抓到（被评教拦住 / 网络失败 / 会话过期），失败原因已经在
+        // 同步结果页单独说过了。这里再报一句「页面结构变了」只会让人以为教务改版（v6.5 修）。
+        if (html.isBlank()) return GradeSheet("", "", "", "", emptyList())
         val header = HtmlLite.findTableById(html, "tbXsxx")
         val info = parseStudentInfo(if (header != null) HtmlLite.text(header) else HtmlLite.text(html))
 
@@ -304,6 +313,102 @@ object EduParser {
         )
     }
 
+    // ───────────────────────── 历年成绩 / 个人信息 / 课表附表（v6.8） ─────────────────────────
+
+    /**
+     * 历年成绩：成绩页 POST「学年=全部 / 学期=全部」的返回页。
+     *
+     * 表结构跟本学期一模一样（同一个 DataGrid1、同一套表头），所以复用 [parseGrades] 再按学期分组，
+     * 不另写一份列定位 —— 两份正则早晚会走偏。
+     */
+    fun parseHistory(html: String): List<TermGrades> {
+        if (html.isBlank()) return emptyList()
+        val sheet = parseGrades(html, mutableListOf())
+        return sheet.items
+            .groupBy { it.year.trim() to it.term.trim() }
+            .map { (key, list) -> TermGrades(key.first, key.second, list) }
+            .sortedBy { it.year + it.term }
+    }
+
+    /**
+     * 个人信息页（xsgrxx.aspx）：只取入学日期 / 宿舍号 / 学制。
+     *
+     * 这页是「学籍档案」级别的页面（手机号、家庭住址、父母单位都在上面），
+     * 抓取字段必须白名单化：新增字段要单独想清楚要不要存，不能整页存下来。
+     */
+    fun parseProfile(html: String): StudentProfile {
+        if (html.isBlank()) return StudentProfile()
+        val text = HtmlLite.text(html)
+        fun grab(key: String): String =
+            Regex("""$key\s*[：:]\s*([^\r\n]+)""").find(text)?.groupValues?.get(1)
+                ?.trim()?.replace(Regex("""\s+"""), " ").orEmpty()
+        return StudentProfile(
+            enterDate = grab("入学日期"),
+            dorm = grab("宿舍号"),
+            studyYears = grab("学制"),
+            // 成绩页被评教拦住时，学院/专业/行政班就靠这三行兜底（页面里写的是「专业名称：」）
+            college = grab("学院"),
+            profession = grab("专业名称"),
+            clazz = grab("行政班"),
+        )
+    }
+
+    /** 个人课表页里附带的两个小表：未安排上课时间的课程、实习课信息 */
+    data class ScheduleExtra(
+        val unscheduled: List<PracticeCourse> = emptyList(),
+        val intern: List<PracticeCourse> = emptyList(),
+    )
+
+    fun parseScheduleExtra(html: String): ScheduleExtra {
+        if (html.isBlank()) return ScheduleExtra()
+        return ScheduleExtra(
+            unscheduled = parseNoTimeTable(html, "Datagrid2"),
+            intern = parseNoTimeTable(html, "DBGridYxkc"),
+        )
+    }
+
+    /**
+     * 「没有固定节次的课」表，两个 id 结构近似但列名不同：
+     * - Datagrid2（未安排上课时间的课程）：学年 | 学期 | 课程名称 | 教师姓名 | 学分
+     * - DBGridYxkc（实习课信息）：学年 | 学期 | 课程名称 | 实习时间 | 模块代号 | 先修模块 | 实习编号
+     *
+     * 统一装进 [PracticeCourse]：学分/周次为空就是没有，界面上不显示空块。
+     */
+    private fun parseNoTimeTable(html: String, id: String): List<PracticeCourse> {
+        val table = HtmlLite.findTableById(html, id) ?: return emptyList()
+        val rows = HtmlLite.tableRows(table)
+        if (rows.size < 2) return emptyList()
+        val head = rows.first()
+        fun col(vararg keys: String): Int = head.indexOfFirst { h -> keys.any { h.contains(it) } }
+        val cYear = col("学年")
+        val cTerm = col("学期")
+        val cName = col("课程名称")
+        val cTeacher = col("教师")
+        val cCredit = col("学分")
+        val cWeeks = col("实习时间", "起止周")
+        if (cName < 0) return emptyList()
+        return rows.drop(1).mapNotNull { cells ->
+            fun at(i: Int): String = if (i >= 0 && i in cells.indices) cells[i].trim() else ""
+            val name = at(cName)
+            if (name.isBlank()) return@mapNotNull null
+            val year = at(cYear)
+            val term = at(cTerm)
+            val termLabel = when {
+                year.isBlank() && term.isBlank() -> ""
+                term.isBlank() -> year + " 学年"
+                else -> year + " 学年 第 " + term + " 学期"
+            }
+            PracticeCourse(
+                name = name,
+                teacher = at(cTeacher),
+                credit = at(cCredit),
+                weeks = at(cWeeks),
+                time = termLabel,
+                place = "",
+            )
+        }
+    }
+
     // ───────────────────────── 班级课表：实践课 + 调课 ─────────────────────────
 
     data class ClassExtra(
@@ -312,6 +417,9 @@ object EduParser {
     )
 
     fun parseClassExtra(html: String, warnings: MutableList<String>): ClassExtra {
+        // 空串 = 这一页根本没抓到（被评教拦住 / 网络失败 / 会话过期），失败原因已经在
+        // 同步结果页单独说过了。这里再报一句「页面结构变了」只会让人以为教务改版（v6.5 修）。
+        if (html.isBlank()) return ClassExtra(emptyList(), emptyList())
         val practice = parsePractice(html)
         val adjusts = parseAdjusts(html)
         if (practice.isEmpty() && adjusts.isEmpty() && html.contains("实践课")) {
@@ -365,6 +473,9 @@ object EduParser {
      * （没有 DBGrid 这个 id）。只取第一张，避免把第二专业的课混进本专业的培养方案。
      */
     fun parsePlan(html: String, warnings: MutableList<String>): List<PlanCourse> {
+        // 空串 = 这一页根本没抓到（被评教拦住 / 网络失败 / 会话过期），失败原因已经在
+        // 同步结果页单独说过了。这里再报一句「页面结构变了」只会让人以为教务改版（v6.5 修）。
+        if (html.isBlank()) return emptyList()
         val table = HtmlLite.findTableById(html, "DBGrid")
         if (table == null) {
             warnings += "培养计划页里没找到课程表（页面结构可能变了），本轮没有更新培养计划"

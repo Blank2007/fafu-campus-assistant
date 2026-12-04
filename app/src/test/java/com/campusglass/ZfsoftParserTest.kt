@@ -2,6 +2,7 @@ package com.campusglass
 
 import com.campusglass.schedule.ZfsoftParser
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -271,5 +272,23 @@ class ZfsoftParserTest {
         val prob = res.courses.first { it.name == "概率论" }
         assertEquals(2, prob.weekday)
         assertEquals(2, prob.startPeriod)
+    }
+
+    @Test
+    fun isEvaluationPage_detectsZfsoftReviewPage() {
+        // 教务给未评教账号的拦截页（2026-12-05 实测，214 字节）
+        val html = "<script language='javascript'>" +
+            "alert('请先在“信息查询”/“学生教学评价”栏中完成评价工作后，才能进入系统。');" +
+            "window.opener=null;history.go(-1);</script>"
+        assertTrue(ZfsoftParser.isEvaluationPage(html))
+    }
+
+    @Test
+    fun isEvaluationPage_falseForRealPages() {
+        // 真正的成绩页里也可能出现「学生教学评价」四个字（左菜单里有这个入口），
+        // 所以判据必须带长度上限，否则正常的课表页会被误判成评教拦截。
+        val normal = "<html><body>学生教学评价" + "x".repeat(5000) + "</body></html>"
+        assertFalse(ZfsoftParser.isEvaluationPage(normal))
+        assertFalse(ZfsoftParser.isEvaluationPage(""))
     }
 }

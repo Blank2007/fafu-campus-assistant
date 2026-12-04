@@ -137,6 +137,8 @@ private fun SyncBody(onSynced: (EduSnapshot) -> Unit) {
     // v5.9.4：本轮同步写进课表的时段数（-1 表示写失败，0 表示教务没给出课表）
     var doneCourses by remember { mutableIntStateOf(0) }
     var doneScheduleNote by remember { mutableStateOf<String?>(null) }
+    // 教务「先完成教学评价」拦截：整轮都抓不到成绩/培养计划等页时，结果页顶部要说清原因
+    var doneEval by remember { mutableStateOf(false) }
 
     var session by remember { mutableStateOf(ZfsoftClient.Session(ZfsoftClient.SITES[siteIdx])) }
 
@@ -217,6 +219,7 @@ private fun SyncBody(onSynced: (EduSnapshot) -> Unit) {
                 warnings = outcome.result.warnings + outcome.failedPages
                 doneCourses = imported
                 doneScheduleNote = outcome.scheduleNote
+                doneEval = outcome.evalRequired
                 status = ""
                 busy = false
                 done = snapshot
@@ -240,6 +243,7 @@ private fun SyncBody(onSynced: (EduSnapshot) -> Unit) {
             warnings = warnings,
             courses = doneCourses,
             scheduleNote = doneScheduleNote,
+            evalRequired = doneEval,
             onOk = { onSynced(doneSnapshot) },
             onAgain = { done = null; refreshCaptcha() },
         )
@@ -413,6 +417,7 @@ private fun SyncDone(
     warnings: List<String>,
     courses: Int,
     scheduleNote: String?,
+    evalRequired: Boolean,
     onOk: () -> Unit,
     onAgain: () -> Unit,
 ) {
@@ -431,6 +436,32 @@ private fun SyncDone(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        // 评教拦截：教务把成绩 / 培养计划 / 班级课表附表 / 等级考试 / 个人信息全挡在一个
+        // 「请先完成教学评价」的脚本页后面（HTTP 200、214 字节）。这不是网络或解析问题，
+        // 用户唯一能做的是去教务把评教做完，所以放在最上面用错误色说清楚。
+        if (evalRequired) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "教务要求先完成教学评价",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                    Text(
+                        "成绩、培养计划、实践课、调停课、等级考试、个人信息这几页现在都被教务挡着。" +
+                            "用浏览器登录教务，在「信息查询 / 学生教学评价」里把本学期课程评完，" +
+                            "再回来同步一次就全有了。考试安排和课表不受影响，已经在下面了。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+            }
+        }
 
         Surface(
             shape = RoundedCornerShape(16.dp),

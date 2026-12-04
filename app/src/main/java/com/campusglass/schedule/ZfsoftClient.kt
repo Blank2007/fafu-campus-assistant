@@ -38,6 +38,15 @@ object ZfsoftClient {
     /** 正方内部报错时的统一提示 */
     const val ERROR_PAGE = "教务这个页面暂时打不开（服务器内部报错）"
 
+    /**
+     * 教务的「先完成教学评价」拦截（v6.8）。
+     *
+     * 评教没做的账号访问成绩 / 班级课表 / 培养计划 / 等级考试 / 个人信息，都会拿到同一个
+     * 214 字节脚本页。这跟「页面结构变了」「登录失效」都不一样，所以单独抛一条消息，
+     * 由 [com.campusglass.edu.EduSync] 汇总成一句「先去评教」的提示。
+     */
+    const val EVAL_REQUIRED = "教务要求先完成教学评价"
+
 
     private const val SESSION_LOST =
         "登录状态没保住（验证码有效期很短，隔久了提交就会这样）。点「换验证码」刷新一张，然后马上点同步"
@@ -66,6 +75,10 @@ object ZfsoftClient {
      * 后端对课表那个编号不校验所以老代码能通，新接口一律按菜单真实编号写。
      */
     const val GN_PLAN = "N121606"
+
+    /** 成绩查询（xscjcx_dq.aspx）与个人信息（xsgrxx.aspx）的功能号，2026-11 实测 */
+    const val GN_GRADE = "N121613"
+    const val GN_PROFILE = "N121501"
 
     /**
      * 一次完整的抓取会话。每个会话内部有状态（前缀 / __VIEWSTATE / cookie），
@@ -212,6 +225,7 @@ object ZfsoftClient {
                 throw ZfsoftException(SESSION_LOST)
             }
             if (ZfsoftParser.isErrorPage(html)) throw ZfsoftException(ERROR_PAGE)
+            if (ZfsoftParser.isEvaluationPage(html)) throw ZfsoftException(EVAL_REQUIRED)
             if (html.isBlank()) throw ZfsoftException("页面返回了空内容")
             // 排障用（Release 不打印）：某页解析不出东西时，先看这一页到底抓回了什么长度
             if (Log.isLoggable(TAG, Log.DEBUG)) {
@@ -241,6 +255,27 @@ object ZfsoftClient {
             }
 
         /**
+         * 历年成绩页 HTML（v6.8）。
+         *
+         * 成绩页默认只列当前学期，页面上有「学年 / 学期」两个下拉 + 查询按钮（name=btnCx）。
+         * 把两个下拉都设成「全部」再 POST，一次就能拿到入学以来所有学期的成绩 ——
+         * 比按学期循环 POST 省 5~6 次往返，也避免某一学期请求失败打断整轮。
+         */
+        fun fetchAllGradesHtml(studentId: String, name: String): String =
+            fetchQueryHtml(studentId, name, "xscjcx_dq.aspx", GN_GRADE) {
+                mapOf(
+                    "ddlxn" to "全部",
+                    "ddlxq" to "全部",
+                    // 按钮的 value 在页面上就是「 查  询 」（两边带空格），照抄原文最稳
+                    "btnCx" to " 查  询 ",
+                )
+            }
+
+        /** 个人信息页 HTML（v6.8）：只读 GET，解析端再按白名单取字段 */
+        fun fetchProfileHtml(studentId: String, name: String): String =
+            fetchModuleHtml(studentId, name, "xsgrxx.aspx", GN_PROFILE)
+
+        /**
          * 抓「要先按条件查一次才出数据」的功能页（培养计划、空教室查询都是这种）。
          *
          * 流程：GET 页面拿 __VIEWSTATE → POST 回同一地址（带 [fields] 给的条件）→ 返回结果页 HTML。
@@ -265,8 +300,17 @@ object ZfsoftClient {
             }
             if (firstHtml.isBlank()) throw ZfsoftException("查询页返回了空内容，请重试")
             if (ZfsoftParser.isErrorPage(firstHtml)) throw ZfsoftException(ERROR_PAGE)
+            if (ZfsoftParser.isEvaluationPage(firstHtml)) throw ZfsoftException(EVAL_REQUIRED)
             val vs = findViewState(firstHtml)
-            if (vs.isBlank()) throw ZfsoftException("查询页没拿到表单令牌，请重试")
+            if (vs.isBlank()) {
+                // 排障用（Release 不打印）：没拿到令牌时把这一页的超前 600 字打出来，
+                // 一眼能看出是不是被踢回登录页 / 中了错误页 / 被限流。
+                if (Log.isLoggable(TAG, Log.DEBUG)) {
+                    Log.d(TAG, "query " + path + " noViewState len=" + firstHtml.length +
+                        " head=" + firstHtml.take(600).replace('\n', ' '))
+                }
+                throw ZfsoftException("查询页没拿到表单令牌，请重试")
+            }
 
             val pairs = listOf(
                 "__EVENTTARGET" to "",
@@ -281,6 +325,7 @@ object ZfsoftClient {
             }
             if (html.isBlank()) throw ZfsoftException("查询页返回了空内容，请重试")
             if (ZfsoftParser.isErrorPage(html)) throw ZfsoftException(ERROR_PAGE)
+            if (ZfsoftParser.isEvaluationPage(html)) throw ZfsoftException(EVAL_REQUIRED)
             return html
         }
 

@@ -34,15 +34,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventBusy
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.Grading
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -71,8 +78,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.campusglass.edu.AdjustRecord
+import com.campusglass.edu.CreditProgress
 import com.campusglass.edu.CustomExam
 import com.campusglass.edu.CustomExamStore
+import com.campusglass.edu.EduModule
+import com.campusglass.edu.EduModulePrefs
 import com.campusglass.edu.ExamFeed
 import com.campusglass.edu.EduFormat
 import com.campusglass.edu.EduSnapshot
@@ -86,6 +96,7 @@ import com.campusglass.edu.PlanCourse
 import com.campusglass.edu.PracticeCourse
 import com.campusglass.schedule.ScheduleScreen
 import com.campusglass.ui.glass.AcrylicCard
+import kotlin.math.roundToInt
 
 /**
  * 学业页（v5.9）：课表 / 考试安排 / 成绩 / 实践课 / 调停课 / 培养计划（v6.3）。
@@ -95,16 +106,27 @@ import com.campusglass.ui.glass.AcrylicCard
  * 快照可能旧，不标时间的过期数据会让人误以为是实时。
  */
 object EduNav {
-    const val SEG_SCHEDULE = 0
-    const val SEG_EXAM = 1
-    const val SEG_GRADE = 2
-    const val SEG_PRACTICE = 3
-    const val SEG_ADJUST = 4
-    const val SEG_PLAN = 5
+    // v7.0：分段不再写死 6 个，改成「按用户勾选的模块排」，
+    // 所以这里保留旧常量给深链用，值必须等于 EduModule 里的同名 id。
+    const val SEG_SCHEDULE = com.campusglass.edu.EduModule.SCHEDULE
+    const val SEG_EXAM = com.campusglass.edu.EduModule.EXAM
+    const val SEG_GRADE = com.campusglass.edu.EduModule.GRADE
+    const val SEG_PRACTICE = com.campusglass.edu.EduModule.PRACTICE
+    const val SEG_ADJUST = com.campusglass.edu.EduModule.ADJUST
+    const val SEG_PLAN = com.campusglass.edu.EduModule.PLAN
+
+    /** 切换条最后一格「更多」：勾选之外的模块都从这里进 */
+    const val SEG_MORE = -1
+
+    /** moreModule 的「还没点开任何模块」哨兵 */
+    const val NO_MODULE = -2
 
     /** 由外部（首页卡片、桌面小部件深链）指定进入时先显示哪一段，被消费一次即清空 */
     var pendingSegment: Int? = null
 }
+
+/** AnimatedContent 里的占位（课表段用，真正的课表叠在上面淡入），不能和真实 id 撞 */
+private const val SEG_BLANK = -5
 
 @Composable
 fun EduScreen(onBack: (() -> Unit)? = null) {
@@ -121,15 +143,37 @@ fun EduScreen(onBack: (() -> Unit)? = null) {
     val ver = EduStore.version.intValue
     var snapshot by remember(ver) { mutableStateOf(EduStore.load(context)) }
     var showSync by remember { mutableStateOf(false) }
+    var showModules by remember { mutableStateOf(false) }
     // 自建考试存在 SharedPreferences 里，改完要靠版本号触发重算（考试段的计数和卡片都要）
     val customVer = com.campusglass.edu.CustomExamStore.version.intValue
-    var seg by rememberSaveable { mutableIntStateOf(EduNav.pendingSegment ?: EduNav.SEG_SCHEDULE) }
+    // 勾选常驻的模块：设置页里改，改完靠版本号重读（和 EduStore 同一套做法）
+    val modVer = com.campusglass.edu.EduModulePrefs.version.intValue
+    val pinned = remember(modVer) { com.campusglass.edu.EduModulePrefs.load(context) }
+    var seg by rememberSaveable { mutableIntStateOf(EduNav.pendingSegment ?: com.campusglass.edu.EduModule.SCHEDULE) }
+    // 「更多」里点开的那个模块；NO_MODULE 表示还停在「更多」的列表上
+    var moreModule by rememberSaveable { mutableIntStateOf(EduNav.NO_MODULE) }
     // 深链指定的段只用一次：否则用户切到别的段、再离开再回来又会被拽回去
     LaunchedEffect(Unit) { EduNav.pendingSegment = null }
+    // 深链带进来的段如果没被勾选（比如小部件直达「课表」但用户把课表收进更多了），
+    // 就当作从「更多」里点开的，否则切换条上没有它的落点，看起来像点了没反应。
+    LaunchedEffect(pinned) {
+        if (seg != EduNav.SEG_MORE && seg !in pinned) {
+            moreModule = seg
+            seg = EduNav.SEG_MORE
+        }
+    }
     // 课表段常驻：8×12 网格 + 一堆弹层状态的组合成本太高，每次切段重建会掉帧，
     // 所以进来过就一直留着，切段时用 alpha + 上浮过渡交给它显隐。
-    var visitedSchedule by rememberSaveable { mutableStateOf(seg == EduNav.SEG_SCHEDULE) }
-    LaunchedEffect(seg) { if (seg == EduNav.SEG_SCHEDULE) visitedSchedule = true }
+    var visitedSchedule by rememberSaveable {
+        mutableStateOf(seg == com.campusglass.edu.EduModule.SCHEDULE)
+    }
+    LaunchedEffect(seg, moreModule) {
+        if (seg == com.campusglass.edu.EduModule.SCHEDULE ||
+            (seg == EduNav.SEG_MORE && moreModule == com.campusglass.edu.EduModule.SCHEDULE)
+        ) {
+            visitedSchedule = true
+        }
+    }
 
     if (showSync) {
         EduSyncScreen(
@@ -137,6 +181,23 @@ fun EduScreen(onBack: (() -> Unit)? = null) {
             onSynced = { s ->
                 snapshot = s
                 showSync = false
+            },
+        )
+        return
+    }
+
+    if (showModules) {
+        ModuleSettingsPage(
+            pinned = pinned,
+            onBack = { showModules = false },
+            onDone = { ids ->
+                com.campusglass.edu.EduModulePrefs.save(context, ids)
+                // 当前段被划掉了就退到「更多」，避免停在没有落点的段上
+                if (seg != EduNav.SEG_MORE && seg !in ids) {
+                    seg = EduNav.SEG_MORE
+                    moreModule = EduNav.NO_MODULE
+                }
+                showModules = false
             },
         )
         return
@@ -155,11 +216,28 @@ fun EduScreen(onBack: (() -> Unit)? = null) {
     }
     Column(shell) {
         if (onBack == null) {
-            // 一级页：标题跟首页/课表一致（headlineSmall + 16dp 边距）
+            // 一级页标题（v6.8.2）：按时段打招呼「早上好，某某同学」。
+            // 走表 60 秒一次，跨过整点自己就换；姓名来自上次同步（EduSnapshot.studentName），
+            // 没同步过 / 没读到姓名时只说问候，不显示「，同学」这种半截话。
+            var greetTick by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    kotlinx.coroutines.delay(60_000L)
+                    greetTick++
+                }
+            }
+            val greet = remember(greetTick, snap?.studentName) {
+                com.campusglass.edu.EduFormat.greetingLine(
+                    java.time.LocalTime.now().hour,
+                    snap?.studentName.orEmpty(),
+                )
+            }
             Text(
-                "学业",
+                greet,
                 Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 2.dp),
                 style = MaterialTheme.typography.headlineSmall,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
         } else {
             // 二级页必须有可见的返回入口（系统返回键之外），否则只能靠手势猜
@@ -182,45 +260,76 @@ fun EduScreen(onBack: (() -> Unit)? = null) {
         SyncBar(
             snapshot = snap,
             onSync = { showSync = true },
+            onSettings = { showModules = true },
         )
+        // 切换条 = 勾选的模块（按勾选顺序）+ 固定最后一格「更多」（v7.0）
+        val upcomingCount = remember(customVer, snap) {
+            com.campusglass.edu.ExamFeed.upcoming(context, snap).size
+        }
+        val chipLabels = pinned.map { id -> chipLabel(id, snap, upcomingCount) } + listOf("更多")
+        // 停在「更多」或某个被收起来的模块上时，高亮落在「更多」那一格
+        val chipSelected = pinned.indexOf(seg).takeIf { it >= 0 } ?: pinned.size
         SegmentTabs(
-            labels = listOf(
-                "课表",
-                "考试 " + remember(customVer, snap) { com.campusglass.edu.ExamFeed.upcoming(context, snap).size },
-                if (snap == null) "成绩" else "成绩 " + snap.grades.size,
-                if (snap == null) "实践" else "实践 " + snap.practice.size,
-                if (snap == null) "调停" else "调停 " + snap.adjusts.size,
-                if (snap == null) "培养" else "培养 " + snap.plan.size,
-            ),
-            selected = seg,
-            onSelect = { seg = it },
+            labels = chipLabels,
+            selected = chipSelected,
+            onSelect = { i ->
+                seg = if (i < pinned.size) pinned[i] else EduNav.SEG_MORE
+                moreModule = EduNav.NO_MODULE
+            },
         )
         // ⚠️ v6.6：课表段以前用 if 早退（`if (seg == SEG_SCHEDULE) { ScheduleScreen(); return@Column }`），
         // 于是切到课表、从课表切走时没有任何过渡——用户报「学业里切到课表的动效失效」就是这个。
         // 现在课表与其余段叠在同一个 Box 里：课表常驻（重建 8×12 网格会掉帧），显隐走 alpha + 上浮；
         // 其余段仍用 AnimatedContent 交叉淡入（targetState 用 -1 占位让上一段淡出）。
         // 课表内部是 fillMaxSize，外层必须 weight 限高，否则会把下面的内容挤出屏幕。
-        val onSchedule = seg == EduNav.SEG_SCHEDULE
+        // 实际要渲染的段：「更多」里点开了模块就渲染那个模块本身
+        val shownSeg = if (seg == EduNav.SEG_MORE && moreModule != EduNav.NO_MODULE) moreModule else seg
+        val onSchedule = shownSeg == com.campusglass.edu.EduModule.SCHEDULE
         val emptySnap = snap == null || snap.isEmpty
+        // 从「更多」点进来的模块，上面补一条返回「更多」的行（否则只能切到别的格再切回来）
+        if (seg == EduNav.SEG_MORE && moreModule != EduNav.NO_MODULE) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 2.dp, end = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { moreModule = EduNav.NO_MODULE }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回更多")
+                }
+                Text(
+                    com.campusglass.edu.EduModule.info(moreModule).label,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             AnimatedContent(
-                // -1 = 课表段：这一层只留占位，真正的课表叠在上面做淡入
-                targetState = if (onSchedule) -1 else seg,
+                // SEG_BLANK = 课表段：这一层只留占位，真正的课表叠在上面做淡入
+                targetState = if (onSchedule) SEG_BLANK else shownSeg,
                 transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
                 label = "edu-seg",
                 modifier = Modifier.fillMaxSize(),
             ) { s ->
-                // 考试段例外：即使教务一条都没有（或压根没同步过），用户自己加的考试也要能看能加
-                if (emptySnap && s != EduNav.SEG_EXAM) {
+                // 考试段例外：即使教务一条都没有（或压根没同步过），用户自己加的考试也要能看能加；
+                // 「更多」也不拦，不然没同步过的人连模块列表都看不到
+                if (emptySnap && s != com.campusglass.edu.EduModule.EXAM && s != EduNav.SEG_MORE) {
                     Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) }
                 } else {
                     when (s) {
-                        -1 -> Box(Modifier.fillMaxSize())
-                        EduNav.SEG_EXAM -> ExamList(snap)
-                        EduNav.SEG_GRADE -> if (snap == null) Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) } else GradeList(snap)
-                        EduNav.SEG_PRACTICE -> if (snap == null) Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) } else PracticeList(snap.practice)
-                        EduNav.SEG_ADJUST -> if (snap == null) Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) } else AdjustList(snap.adjusts)
-                        EduNav.SEG_PLAN -> if (snap == null) Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) } else PlanList(snap)
+                        SEG_BLANK -> Box(Modifier.fillMaxSize())
+                        EduNav.SEG_MORE -> MoreList(
+                            snapshot = snap,
+                            pinned = pinned,
+                            onOpen = { moreModule = it },
+                        )
+                        com.campusglass.edu.EduModule.EXAM -> ExamList(snap)
+                        com.campusglass.edu.EduModule.GRADE -> if (snap == null) Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) } else GradeList(snap)
+                        com.campusglass.edu.EduModule.CREDIT -> if (snap == null) Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) } else CreditList(snap)
+                        com.campusglass.edu.EduModule.HISTORY -> if (snap == null) Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) } else HistoryList(snap)
+                        com.campusglass.edu.EduModule.PRACTICE -> if (snap == null) Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) } else PracticeList(snap)
+                        com.campusglass.edu.EduModule.ADJUST -> if (snap == null) Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) } else AdjustList(snap.adjusts)
+                        com.campusglass.edu.EduModule.PLAN -> if (snap == null) Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) } else PlanList(snap)
+                        com.campusglass.edu.EduModule.PROFILE -> if (snap == null) Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) } else ProfileList(snap)
                         else -> Box(Modifier.fillMaxSize()) { EmptyState(onSync = { showSync = true }) }
                     }
                 }
@@ -248,11 +357,11 @@ fun EduScreen(onBack: (() -> Unit)? = null) {
 }
 
 @Composable
-private fun SyncBar(snapshot: EduSnapshot?, onSync: () -> Unit) {
+private fun SyncBar(snapshot: EduSnapshot?, onSync: () -> Unit, onSettings: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 4.dp),
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp).padding(bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
             if (snapshot == null) "还没同步过教务数据" else EduFormat.ago(snapshot.syncedAt),
@@ -262,6 +371,15 @@ private fun SyncBar(snapshot: EduSnapshot?, onSync: () -> Unit) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        // v7.0：模块多了以后需要一个地方调「哪些显示在切换条里」，放在同步按钮左边
+        IconButton(onClick = onSettings) {
+            Icon(
+                Icons.Filled.Tune,
+                contentDescription = "显示哪些模块",
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Button(onClick = onSync) {
             Icon(Icons.Filled.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.size(6.dp))
@@ -790,7 +908,12 @@ private fun scoreColor(g: Grade): Color {
 // ---------------- 实践课 ----------------
 
 @Composable
-private fun PracticeList(list: List<PracticeCourse>) {
+private fun PracticeList(snapshot: EduSnapshot) {
+    // v7.0：班级课表里还有两块没固定节次的课 —— 实习课（DBGridYxkc）与
+    // 未安排上课时间的课程（Datagrid2），跟实践课一起列。
+    // 同一门课可能同时出现在实践表与未排课表里（内容一样），所以按课程名去重。
+    val list = (snapshot.practice + snapshot.unscheduled + snapshot.intern)
+        .distinctBy { it.name.trim() }
     if (list.isEmpty()) {
         Placeholder(Icons.Filled.School, "没有实践课或无上课时间的课程")
         return
@@ -997,5 +1120,471 @@ private fun Placeholder(icon: ImageVector, text: String) {
         Spacer(Modifier.height(10.dp))
         Text(text, style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+// ---------------- 模块化（v7.0）----------------
+
+/**
+ * 切换条上的文字。
+ *
+ * 只放「简称 + 条数」：勾满 4 个模块 + 「更多」时，1080px 宽每格只有 200 出头，
+ * 写成「学分进度」这种全称会被截断。
+ */
+private fun chipLabel(id: Int, snap: EduSnapshot?, upcoming: Int): String {
+    // 0 条就不占位置：勾满 4 格时每个字都要省，而且「学分 0」看着像坏了
+    fun n(v: Int?): String = if (v == null || v == 0) "" else " " + v
+    return when (id) {
+        EduModule.SCHEDULE -> "课表"
+        EduModule.EXAM -> "考试" + n(upcoming)
+        EduModule.GRADE -> "成绩" + n(snap?.grades?.size)
+        EduModule.CREDIT -> "学分"
+        EduModule.HISTORY -> "往年" + n(snap?.history?.size)
+        EduModule.PRACTICE -> "实践" + n(snap?.practice?.size)
+        EduModule.ADJUST -> "调停" + n(snap?.adjusts?.size)
+        EduModule.PLAN -> "培养" + n(snap?.plan?.size)
+        EduModule.PROFILE -> "信息"
+        else -> "模块"
+    }
+}
+
+/** 「更多」列表里每行的副标题：尽量一句话说清这个模块现在有多少东西 */
+private fun moreSummary(id: Int, snap: EduSnapshot?, credit: CreditProgress?): String = when (id) {
+    EduModule.GRADE -> when {
+        snap == null -> ""
+        snap.grades.isEmpty() -> "还没有成绩"
+        else -> snap.grades.size.toString() + " 条成绩"
+    }
+    EduModule.CREDIT -> if (credit == null || credit.isEmpty) {
+        // 空态也写一句，否则「更多」里这行只有标题，看着像点不动
+        "还没同步到培养计划和成绩"
+    } else {
+        "已修 " + trimNum(credit.earnedCredits) + " / 计划 " + trimNum(credit.planCredits) + " 学分"
+    }
+    EduModule.HISTORY -> when {
+        snap == null -> "还没同步过"
+        snap.history.isEmpty() -> "还没同步到历学年成绩"
+        else -> snap.history.size.toString() + " 个学期"
+    }
+    EduModule.PRACTICE -> when {
+        snap == null -> "还没同步过"
+        (snap.practice + snap.unscheduled + snap.intern).isEmpty() -> "还没有实践课"
+        else -> (snap.practice + snap.unscheduled + snap.intern)
+            .distinctBy { it.name.trim() }.size.toString() + " 门"
+    }
+    EduModule.ADJUST -> when {
+        snap == null -> "还没同步过"
+        snap.adjusts.isEmpty() -> "还没有调停课通知"
+        else -> snap.adjusts.size.toString() + " 条通知"
+    }
+    EduModule.PLAN -> when {
+        snap == null -> "还没同步过"
+        snap.plan.isEmpty() -> "还没同步到培养计划"
+        else -> snap.plan.size.toString() + " 门课程"
+    }
+    EduModule.PROFILE -> {
+        // 学院/专业/行政班都来自成绩页表头；那页没抓到（比如没评教被挡）时这里会是空的，
+        // 与其留一片空白，不如说清楚「为什么没有」
+        val head = snap?.let { s ->
+            listOf(s.college, s.profession).filter { it.isNotBlank() }.joinToString(" · ")
+        }.orEmpty()
+        head.ifBlank { if (snap == null) "还没同步过" else "还没同步到学院班级" }
+    }
+    else -> ""
+}
+
+/** 模块显示设置：勾了哪些就排在切换条里，其余进「更多」 */
+@Composable
+private fun ModuleSettingsPage(
+    pinned: List<Int>,
+    onBack: () -> Unit,
+    onDone: (List<Int>) -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    // 先攒在本地，点「完成」才写盘：中途反悔直接返回即可，不用再勾回去
+    var picked by remember { mutableStateOf(pinned) }
+    androidx.activity.compose.BackHandler(
+        enabled = com.campusglass.ui.motion.LocalTabActive.current,
+        onBack = onBack,
+    )
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(colorScheme.background)
+            .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top)),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+            }
+            Text(
+                "显示哪些模块",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = { onDone(picked) }) { Text("完成") }
+        }
+        HorizontalDivider()
+        LazyColumn(
+            Modifier.weight(1f),
+            contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 24.dp),
+        ) {
+            item {
+                Column(
+                    Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        "勾选的模块排在上面那条切换条里，最多 " + EduModulePrefs.MAX_PINNED + " 个；没勾的都收进「更多」。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "顺序就是勾选顺序：想换位置，先取消再重新勾一次。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            items(EduModule.ALL, key = { "mod-" + it.id }) { m ->
+                val on = m.id in picked
+                // 已经满了就只允许取消，不允许再加（不然会静默丢掉最后勾的那个）
+                val full = picked.size >= EduModulePrefs.MAX_PINNED && !on
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(enabled = !full) {
+                            picked = when {
+                                on && picked.size <= 1 -> picked          // 至少留一个，否则切换条只剩「更多」
+                                on -> picked - m.id
+                                else -> picked + m.id
+                            }
+                        }
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        m.icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = if (on) colorScheme.primary else colorScheme.onSurfaceVariant,
+                    )
+                    Column(
+                        Modifier.weight(1f).padding(start = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            m.label,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (full) colorScheme.onSurface.copy(alpha = 0.5f) else colorScheme.onSurface,
+                        )
+                        Text(
+                            m.desc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Checkbox(checked = on, onCheckedChange = null, enabled = !full)
+                }
+            }
+        }
+    }
+}
+
+/** 切换条最后一格「更多」：列出所有被收起来的模块 */
+@Composable
+private fun MoreList(snapshot: EduSnapshot?, pinned: List<Int>, onOpen: (Int) -> Unit) {
+    val hidden = EduModule.ALL.filter { it.id !in pinned }
+    val credit = snapshot?.creditProgress()
+    LazyColumn(
+        contentPadding = PaddingValues(
+            start = 16.dp, end = 16.dp, top = 4.dp,
+            bottom = bottomBarPadding,
+        ),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item {
+            Text(
+                if (hidden.isEmpty()) {
+                    "所有模块都排在切换条里了。想收起几个，点右上角的调节按钮。"
+                } else {
+                    "这些模块没排在切换条里。点开就能看，也可以去右上角调整显示。"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        items(hidden, key = { "more-" + it.id }) { m ->
+            AcrylicCard(Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpen(m.id) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        m.icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Column(
+                        Modifier.weight(1f).padding(start = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(m.label, style = MaterialTheme.typography.titleSmall)
+                        val sub = moreSummary(m.id, snapshot, credit)
+                        if (sub.isNotBlank()) {
+                            Text(
+                                sub,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Icon(
+                        Icons.Filled.ChevronRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ---------------- 学分进度 ----------------
+
+@Composable
+private fun CreditList(snapshot: EduSnapshot) {
+    val p = snapshot.creditProgress()
+    if (p.isEmpty) {
+        Placeholder(Icons.Filled.PieChart, "还没有培养计划或成绩，同步一次教务就能算出来")
+        return
+    }
+    LazyColumn(
+        contentPadding = PaddingValues(
+            start = 16.dp, end = 16.dp, top = 4.dp,
+            bottom = bottomBarPadding,
+        ),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            AcrylicCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                "已修学分",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                trimNum(p.earnedCredits) + " / " + trimNum(p.planCredits),
+                                style = MaterialTheme.typography.titleLarge,
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                "完成度",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                (p.ratio * 100).roundToInt().toString() + "%",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                    LinearProgressIndicator(
+                        progress = { p.ratio },
+                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                    )
+                    Text(
+                        "计划课程 " + p.planCourses + " 门，已通过 " + p.passedCourses + " 门；"
+                            + "学分只算成绩通过的课（优秀/良好/中等/及格/合格 均按通过算）。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        if (p.failed.isNotEmpty()) {
+            item {
+                AcrylicCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "有 " + p.failed.size + " 门没过",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        p.failed.take(6).forEach { g ->
+                            Text(
+                                g.name + " · " + (g.score.ifBlank { g.makeupScore.ifBlank { "—" } }),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (p.failed.size > 6) {
+                            Text(
+                                "还有 " + (p.failed.size - 6) + " 门，去「往年成绩」看全部",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            "补考/重修过了就不算未通过，具体以教务的成绩记录为准。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+        if (p.remainingRequired.isNotEmpty()) {
+            item { SectionTitle("还差的必修课 · " + p.remainingRequired.size + " 门") }
+            items(p.remainingRequired, key = { "cr-" + it.code + it.name }) { c -> PlanRow(c) }
+        } else if (p.planCourses > 0) {
+            item {
+                Text(
+                    "必修课都过了。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (p.gpaByTerm.isNotEmpty()) {
+            item { SectionTitle("每学期绩点") }
+            item {
+                AcrylicCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        p.gpaByTerm.forEach { (label, gpa) ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    EduFormat.gpa(gpa).ifBlank { "—" },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------- 往年成绩 ----------------
+
+@Composable
+private fun HistoryList(snapshot: EduSnapshot) {
+    val groups = snapshot.termGroups()
+    if (groups.isEmpty()) {
+        Placeholder(Icons.Filled.History, "教务里还没有往年成绩，等出分后再同步一次")
+        return
+    }
+    LazyColumn(
+        contentPadding = PaddingValues(
+            start = 16.dp, end = 16.dp, top = 4.dp,
+            bottom = bottomBarPadding,
+        ),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item {
+            Text(
+                "按学期分开列。这是把教务「成绩查询」里学年/学期都设成「全部」读回来的，"
+                    + "可能包含补考、重修记录。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        groups.forEach { t ->
+            item(key = "ht-" + t.label) {
+                AcrylicCard(Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                t.label,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                "学分 " + trimNum(t.credits) + " · " + t.grades.size + " 门",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            EduFormat.gpa(t.weightedGpa).ifBlank { "—" },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+            items(t.grades, key = { "hg-" + t.label + it.code + it.name }) { g -> GradeRow(g) }
+        }
+    }
+}
+
+// ---------------- 个人信息 ----------------
+
+@Composable
+private fun ProfileList(snapshot: EduSnapshot) {
+    val rows = listOf(
+        "学院" to snapshot.college,
+        "专业" to snapshot.profession,
+        "行政班" to snapshot.clazz,
+        "入学日期" to snapshot.profile.enterDate,
+        "宿舍号" to snapshot.profile.dorm,
+        "学制" to snapshot.profile.studyYears,
+        "成绩学期" to snapshot.termLabel,
+    ).filter { it.second.isNotBlank() }
+    if (rows.isEmpty()) {
+        Placeholder(Icons.Filled.Person, "没读到个人信息，再同步一次试试")
+        return
+    }
+    LazyColumn(
+        contentPadding = PaddingValues(
+            start = 16.dp, end = 16.dp, top = 4.dp,
+            bottom = bottomBarPadding,
+        ),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            AcrylicCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    rows.forEach { (k, v) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                k,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.width(80.dp),
+                            )
+                            Text(v, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            Text(
+                "只读学院、专业、行政班、入学日期、宿舍号和学制。手机号、家庭信息、籍贯这些"
+                    + "一概不抓、不存。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }

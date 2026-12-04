@@ -80,6 +80,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Animation
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Widgets
@@ -114,7 +115,12 @@ private val credits = listOf(
     Credit("Kotlin", "JetBrains", "https://github.com/JetBrains/kotlin", "Apache-2.0", "直接依赖：开发语言"),
 )
 
+/** 更新日志页只列最近这么多个版本；更早的去仓库 CHANGELOG.md 看，页面底部有入口（v6.7.3 起） */
+private const val CHANGELOG_SHOWN = 5
+private const val CHANGELOG_URL = "https://github.com/Blank2007/fafu-campus-assistant/blob/main/CHANGELOG.md"
+
 private val changelog = listOf(
+    "v6.7.3 · 2026-12-05" to "学业页模块化 + 三个新模块 + 评教拦截提示 + 关于页重做：① 学业页的切换条已经 6 段，再加「学分进度 / 往年成绩 / 个人信息」就是 9 段、标签必被截断，所以把模块抽成一层：默认只在切换条里放「课表」和「考试」，其余收进最后一格「更多」（每行带一句当前数据，如「成绩 5 条」「已修 20 学分」），右上角「调节」按钮自己勾选常驻（最多 4 个，全不选回到默认）；② 新增学分进度：已修 / 计划学分 + 完成度进度条、「还差的必修课」逐门列出、每学期绩点；③ 新增往年成绩：成绩页按「学年=全部 / 学期=全部」读一次，按学期分组给学分合计与加权绩点；④ 新增个人信息：学院 / 专业 / 行政班 / 入学日期 / 宿舍号 / 学制六项，手机号、家庭住址、父母信息、籍贯、出生日期、证件照一概不读不存；成绩页被评教挡住时，学院这三项改从个人信息页兜底；⑤ 修掉一个误会：学期没做评教时，教务会把成绩 / 班级课表 / 培养计划 / 等级考试 / 个人信息统一换成一个 214 字节的提示页（HTTP 还是 200），App 以前当成「页面结构变了」，现在认出来后在结果页顶部弹红卡，直接告诉你「先去教务完成教学评价」，不再堆五条失败；⑥ 抓取失败的页面不再补一句「可能被重定向到登录页」的糊话，失败原因只说一遍；⑦ 学业页标题改成「早上好，XXX 同学」这种问候（5~8 / 9~10 / 11~12 / 13~17 / 18~22 / 其余 六档），姓名只在同步时从教务首页读、只存本机、只用于问候，每分钟走一次表；⑧ 设置页一级只剩 5 行（外观 / 课表 / 动效 / 桌面小部件 / 关于），关于页重做：最上面是推荐卡片（含 iOS 版「爱发福」ifafu.cn），版本卡头像换成本应用图标，致谢默认收起；⑨ 隐私政策补第 7 条；⑩ 单测 180 条全绿（新增评教页识别、空页沉默、问候、学分与往年成绩归类）。已知限制：评教没做完时那五页教务一律拦着，App 侧绕不过去；补考页仍是教务自己报错；空教室查询还没接。",
     "v6.7 · 2026-12-02" to "检查更新换主通道：① 以前 App 只问 GitHub 拿最新发布，国内经常连不上接口、装包也下不动，结果就是一句「检查失败」；现在按「Gitee 优先、GitHub 备用」的顺序试，Gitee 拿到「安装包 + 签名文件」就用它，拿不到再自动落回 GitHub，失败时把两边的原因一起告诉你（域名解析失败 / 连接超时 / 接口限流 / 还没发布）；② GitHub 通道保留不删 —— v6.6 及更早的装机里检查更新写死了 GitHub 地址，只能靠它拿到更新；③ 「浏览器下载」跟着走：哪个渠道查到的就打开哪家的这一版发布页；④ Gitee 的「最新版」接口会把预发布当最新、资产也不带哈希，所以 Gitee 侧自己挑正式版，完整性照旧靠 .apk.sig 验签，缺签名的发布一律跳过；⑤ 单测 165 条全绿。",
     "v6.6 · 2026-12-01" to "设置页重做 + 桌面小部件 + 自建考试 + 课表字号可调 + 动效修复：① 设置页原来是一整页长列表，主题、动效、课表、小部件、关于全堆在一起，现在拆成子页面，一级列表每项直接显示当前值（如「12 sp · 课名+地点 · 含周末」「速度 标准」）：外观（主题模式、亚克力、液态玻璃、主题色预设 + 自定义取色 + 色系色温）、动效（速度、按压反馈、切页样式、减少动效、一键恢复默认）、课表（字号滑杆、格子显示内容、显示周末）、桌面小部件（两张卡片）、关于；② 课表格子里的字以前写死三档小字号，长课名被裁成「网络课程（在…」，教师地点也常显示不全——现在字号 8~16sp 自己调（默认 10sp），行高按字号派生，格子装不下就按 0.5sp 步进自动缩字（下限 6sp），副行按主字号 0.92 倍、行距 1.22 倍，长课名和地点都能看全；③ 格子内容三档：全部 / 只课名 / 课名 + 地点，另可开关是否显示周末；④ 新增「自建考试」：教务只排期末考试，四六级、计算机等级、教资这类系统里根本不显示，现在考试段顶部可添加（名称/日期/开始/结束/地点/备注），列表、首页最近考试卡、倒计时全部复用同一套渲染与排序，可编辑可删除；关掉「保存学号和密码」也不影响，它存在本机、同步不会冲掉；⑤ 桌面小部件两张：今日课表 2x1（今天第几周、今天有哪些课）、取件身份码 2x1（左半边淘宝、右半边拼多多，各自直达取件码）；⑥「添加到桌面」在部分定制系统/第三方桌面上点了完全没反应——那类桌面明明支持系统接口，调用后却什么都不弹，App 侧感知不到，现在失败时不再只给一闪而过的 Toast，改成弹出手动添加三步（设置页、课表页提示条、取件页提示条三处都改），设置页卡片里也常驻一行「没弹出确认框？按手动添加三步走」；⑦ 取件小部件在个别桌面报「无法加载微件」，根因是中间那条分隔线用了裸 View（RemoteViews 不允许），改成 1dp 的 TextView 画线；竖长格子里自动改成淘宝在上、拼多多在下（新增竖版布局，按桌面给的格子宽高比切换），横格子仍是左淘宝右拼多多；⑧ 学业页点「课表」段以前是硬切、没有过渡（课表段是 if 早退、根本没进过场动画），现在课表常驻、按 180ms 淡入 + 36px 上浮显隐，其余段仍交叉淡入；课表切周以前只叠了透明度、看着像没动效，现在淡入 + 轻微上浮，看得出「换了一张表」，减少动效开启时直接换表；⑨ 课表页与取件页那张占小半屏的小部件提示大卡改成一行（图标 + 一句话 + 添加 + ×），关掉后不再出现，两页各自记；⑩ Manifest 补 queries（淘宝、拼多多及其 scheme）与透明中转 Activity，否则 Android 11+ 查不到这些包、取件直达失效；⑪ 单测 159 条全绿（新增自建考试 5 条、课表排版 8 条）",
     "v6.5 · 2026-12-01" to "「浏览器下载」直达这一版：① 检查更新弹窗里那个按钮以前写死打开 /releases —— 那是所有历史版本的列表页，点开还得自己在一长串里找最新那条；现在按检查到的版本号落到 /releases/tag/vX.Y（说明与两个资产直接在这一页），实在不知道版本（检查失败/限流/已是最新）就退到 /releases/latest，GitHub 自己会跳到最新那一版，同样不是列表页；② 新增 releasePageUrl() 统一拼地址，tag 做白名单净化（只留字母数字 ._‑、最多 32 字符，防注入），与下载地址同级别；③ 单测 143 → 146 条全绿（版本页拼接 6.5/v6.5/5.5.nmyx、空值退 latest、净化后不会拼出列表页）；④ 版号 6.4 → 6.5（v6.4 已撤销，改为同内容重发）",
@@ -210,17 +216,14 @@ private fun currentChangelog(): Pair<String, String> {
 @Composable
 fun SettingsScreen() {
     val context = LocalContext.current
-    var creditsExpanded by rememberSaveable { mutableStateOf(false) }   // 🙏 致谢默认收起
-    var showChangelog by rememberSaveable { mutableStateOf(false) }     // 📋 更新日志二级页面
-    var showUpdate by rememberSaveable { mutableStateOf(false) }
-    var showPrivacy by remember { mutableStateOf(false) }               // B-4：隐私政策
-
-    // v6.6 方案 A：主页面只留「分组 + 当前值摘要」，具体开关都收进四个二级页。
-    // 原来 8 张大卡平铺，一屏只能看到两张，找东西全靠滑。
+    // v6.6 方案 A：主页面只留「分组 + 当前值摘要」，具体开关都收进二级页。
+    // v6.8.1：版本信息 / 自动更新 / 隐私政策 / 更新日志 / 联系方式 / 致谢 全部收进「关于」二级页，
+    // 主页面现在就是 5 行入口，一屏放得下。
     var showAppearance by rememberSaveable { mutableStateOf(false) }
     var showSchedulePage by rememberSaveable { mutableStateOf(false) }
     var showMotionPage by rememberSaveable { mutableStateOf(false) }
     var showWidgetPage by rememberSaveable { mutableStateOf(false) }
+    var showAbout by rememberSaveable { mutableStateOf(false) }
 
     LazyColumn(
         Modifier
@@ -233,7 +236,7 @@ fun SettingsScreen() {
     ) {
         item { ScreenHeader("设置") }
 
-        // ---- 个性化（分四个二级页）----
+        // ---- 五个二级页入口（各行的摘要读的是当前状态，改完返回会自动跟着变）----
         item {
             AcrylicCard(Modifier.fillMaxWidth()) {
                 Column {
@@ -260,192 +263,227 @@ fun SettingsScreen() {
                         title = "桌面小部件",
                         summary = "今日课表 · 取件身份码 · 一键添加",
                     ) { showWidgetPage = true }
+                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                    SettingNavRow(
+                        icon = Icons.Filled.Info,
+                        title = "关于",
+                        summary = "农小助 v" + BuildConfig.VERSION_NAME + " · 更新 · 隐私 · 致谢",
+                    ) { showAbout = true }
+                }
+            }
+        }
+    }
+
+    if (showAppearance) AppearancePage(onClose = { showAppearance = false })
+    if (showSchedulePage) ScheduleSettingPage(onClose = { showSchedulePage = false })
+    if (showMotionPage) MotionSettingPage(onClose = { showMotionPage = false })
+    if (showWidgetPage) WidgetSettingPage(onClose = { showWidgetPage = false })
+    if (showAbout) AboutPage(onClose = { showAbout = false })
+}
+
+/**
+ * 「关于」二级页（v6.8.1）。
+ *
+ * 设置主页面原本是「4 个二级页入口 + 关于大卡 + 联系卡 + 致谢」，关于那张卡里又塞了
+ * 版本信息、自动检查更新、隐私政策、更新日志四件事，滑两屏才看得完。现在主页面只剩 5 行入口，
+ * 剩下全部收进这一页：版本与致谢署名、自动更新策略、检查更新、隐私政策、更新日志、联系方式。
+ */
+@Composable
+internal fun AboutPage(onClose: () -> Unit) {
+    val context = LocalContext.current
+    var creditsExpanded by rememberSaveable { mutableStateOf(false) }   // 🙏 致谢默认收起
+    var showChangelog by rememberSaveable { mutableStateOf(false) }     // 📋 更新日志二级页
+    var showUpdate by rememberSaveable { mutableStateOf(false) }
+    var showPrivacy by remember { mutableStateOf(false) }               // B-4：隐私政策
+
+    SettingPage(
+        title = "关于",
+        subtitle = "农小助 v" + BuildConfig.VERSION_NAME,
+        onClose = onClose,
+    ) {
+        // ---- 推荐给同学 / 苹果用户（v6.8.2，用户提供文案）----
+        AcrylicCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("🌱 好用的话，帮忙推荐给身边同学", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "这个 App 没有推广预算，也没打算靠它赚钱，全靠同学之间口口相传。" +
+                        "觉得顺手就顺手转给班群 —— 能让人少跑一趟教务、少翻几次淘宝，它就值了。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                )
+                HorizontalDivider(Modifier.padding(vertical = 2.dp))
+                Text("🍎 用苹果的同学", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "可以装学长之前做过的 iOS 版「爱发福」（原名 ifafu），App Store 搜得到，官网 ifafu.cn。",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                OutlinedButton(onClick = {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://ifafu.cn")))
+                    }
+                }) {
+                    Text("打开 ifafu.cn", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+        // ---- 版本信息 ----
+        AcrylicCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    // v6.8：这里原来放 GitHub 头像，用户要求换成软件自己的图标
+                    // （用 drawable-nodpi 里的圆版 launcher 位图，不直接用 mipmap ic_launcher：
+                    //  自适应图标是 AdaptiveIconDrawable，Compose 的 painterResource 画不出来）
+                    Image(
+                        painter = painterResource(com.campusglass.R.drawable.ic_app_logo),
+                        contentDescription = "农小助图标",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(64.dp).clip(CircleShape),
+                    )
+                    Column {
+                        Text(
+                            "农小助 v" + BuildConfig.VERSION_NAME,
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                        Text(
+                            "GitHub · Void_Blank（点这里访问）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Blank2007"))
+                                    )
+                                }
+                            },
+                        )
+                    }
+                }
+                Text(
+                    "取件身份码直达 · 教务同步（课表 / 考试 / 成绩 / 学分进度 / 历年成绩 / 培养计划）· 南平校区公交",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    "全部代码由 AI 助手独立编写；需求设计、提示词与测试反馈由 Void_Blank 提供。人出想法，AI 写代码。\n" +
+                        "代码编写：Xiaomi-Mimo-V2.6-Pro（v1.0~v4.12）· WorkBuddy AI(DeepSeek-V4.1-Flash)（v4.13 起接棒维护）· DeepSeek Harness(deepseek-v4.1-flash-1017)（v5.5 起接棒维护）",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+
+        // ---- 自动检查更新 ----
+        AcrylicCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("🔔 启动时自动检查更新", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "打开 App 时是否自动去 GitHub 看有没有新版本（只读版本号与更新日志，不上传任何数据）。" +
+                        "选「从不」后仍可随时用下面的按钮手动检查。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(UpdatePolicy.Mode.entries.toList()) { m ->
+                        FilterChip(
+                            selected = UpdatePolicy.mode == m,
+                            onClick = { UpdatePolicy.setMode(context, m) },
+                            label = {
+                                Text(
+                                    when (m) {
+                                        UpdatePolicy.Mode.OFF -> "从不"
+                                        UpdatePolicy.Mode.WHEN_OPEN -> "每次打开·弹窗"
+                                        UpdatePolicy.Mode.SILENT -> "每次打开·静默"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            },
+                        )
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { UpdatePolicy.clearSkipped(context) }) {
+                        Text("清除「已跳过版本」记录", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                if (UpdatePolicy.skippedTag.isNotBlank()) {
+                    Text(
+                        "当前已跳过：v" + UpdatePolicy.skippedTag + "（该版本不再提示，发新版本仍会提示）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                    )
+                }
+                Button(onClick = { showUpdate = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("🔄 检查更新 · 下载更新")
                 }
             }
         }
 
-        // ---- 关于 + 检查更新 ----
-        item {
-            AcrylicCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Image(
-                            painter = painterResource(com.campusglass.R.drawable.github_avatar),
-                            contentDescription = "GitHub 头像",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    runCatching {
-                                        context.startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Blank2007"))
-                                        )
-                                    }
-                                },
-                        )
-                        Column {
-                            Text(
-                                "农小助 v${BuildConfig.VERSION_NAME}",
-                                style = MaterialTheme.typography.titleLarge,
-                            )
-                            Text(
-                                "GitHub · Void_Blank（点击头像可访问）",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-                    Text(
-                        "取件身份码直达 · 课表与教务同步（考试/成绩/实践课/调停课）· 南平校区公交",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        "全部代码由 AI 助手独立编写；需求设计、提示词与测试反馈由 Void_Blank 提供。人出想法，AI 写代码。\n" +
-                            "代码编写：Xiaomi-Mimo-V2.6-Pro（v1.0~v4.12）· WorkBuddy AI(DeepSeek-V4.1-Flash)（v4.13 起接棒维护）· DeepSeek Harness(deepseek-v4.1-flash-1017)（v5.5 起接棒维护）",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    if (showUpdate) {
-                        UpdateDialog(onDismiss = { showUpdate = false })
-                    }
-                    Text("🔔 启动时自动检查更新", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        "打开 App 时是否自动去 GitHub 看有没有新版本（只读版本号与更新日志，不上传任何数据）。" +
-                            "选「从不」后仍可随时用下面的按钮手动检查。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(UpdatePolicy.Mode.entries.toList()) { m ->
-                            FilterChip(
-                                selected = UpdatePolicy.mode == m,
-                                onClick = { UpdatePolicy.setMode(context, m) },
-                                label = {
-                                    Text(
-                                        when (m) {
-                                            UpdatePolicy.Mode.OFF -> "从不"
-                                            UpdatePolicy.Mode.WHEN_OPEN -> "每次打开·弹窗"
-                                            UpdatePolicy.Mode.SILENT -> "每次打开·静默"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                    )
-                                },
-                            )
-                        }
-                    }
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        TextButton(onClick = { UpdatePolicy.clearSkipped(context) }) {
-                            Text("清除「已跳过版本」记录", style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                    if (UpdatePolicy.skippedTag.isNotBlank()) {
-                        Text(
-                            "当前已跳过：v${UpdatePolicy.skippedTag}（该版本不再提示，发新版本仍会提示）",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                        )
-                    }
-                    Button(
-                        onClick = { showUpdate = true },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("🔄 检查更新 · 下载更新") }
-                    OutlinedButton(
-                        onClick = { showPrivacy = true },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("📜 隐私政策与数据使用协议") }
-                    OutlinedButton(
-                        onClick = { showChangelog = true },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("📋 更新日志（全部版本）") }
-                    if (showPrivacy) {
-                        PrivacyPolicyDialog(onClose = { showPrivacy = false })
-                    }
-                }
-            }
+        // ---- 隐私政策 / 更新日志 ----
+        OutlinedButton(onClick = { showPrivacy = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("📜 隐私政策与数据使用协议")
+        }
+        OutlinedButton(onClick = { showChangelog = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("📋 更新日志（最近 $CHANGELOG_SHOWN 个版本）")
         }
 
         // ---- 联系 ----
-        item {
-            AcrylicCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("📮 联系 · 交流 · 反馈", style = MaterialTheme.typography.titleMedium)
-                    Text("GitHub：Void_Blank（Blank2007）", style = MaterialTheme.typography.bodyMedium)
-                    Text("邮箱：1553008865@qq.com", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        "非常欢迎交流与反馈！不管是发现 Bug、想要新功能，还是想聊聊实现，" +
-                            "都欢迎通过 GitHub 或邮件找我。你的每条建议都可能出现在下一个版本里 🚀",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
+        AcrylicCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("📮 联系 · 交流 · 反馈", style = MaterialTheme.typography.titleMedium)
+                Text("GitHub：Void_Blank（Blank2007）", style = MaterialTheme.typography.bodyMedium)
+                Text("邮箱：1553008865@qq.com", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "非常欢迎交流与反馈！不管是发现 Bug、想要新功能，还是想聊聊实现，" +
+                        "都欢迎通过 GitHub 或邮件找我。你的每条建议都可能出现在下一个版本里 🚀",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
             }
         }
 
-        // ---- 致谢（默认收起 + 展开/收起动画）----
-        // 整块塞进**一个 item**：AnimatedVisibility 没法在 LazyListScope 里包住 items，
-        // 而 9 张卡片本来也不需要懒加载。
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val m = motionSpec()
-                val arrowRot by animateFloatAsState(
-                    targetValue = if (creditsExpanded) 180f else 0f,
-                    animationSpec = m.fluid,
-                    label = "creditArrow",
+        // ---- 致谢（默认收起 + 展开动画）----
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val m = motionSpec()
+            val arrowRot by animateFloatAsState(
+                targetValue = if (creditsExpanded) 180f else 0f,
+                animationSpec = m.fluid,
+                label = "creditArrow",
+            )
+            TextButton(
+                onClick = { creditsExpanded = !creditsExpanded },
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    if (creditsExpanded) "🙏 致谢 · 收起"
+                    else "🙏 致谢（开源项目与数据来源 · " + credits.size + " 项）",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
-                TextButton(
-                    onClick = { creditsExpanded = !creditsExpanded },
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        if (creditsExpanded) "🙏 致谢 · 收起"
-                        else "🙏 致谢（开源项目与数据来源 · ${credits.size} 项）",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        "▾",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .padding(start = 4.dp)
-                            .rotate(arrowRot),
-                    )
-                }
-                AnimatedVisibility(
-                    visible = creditsExpanded,
-                    enter = m.revealEnter,
-                    exit = m.revealExit,
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        credits.forEach { c ->
-                            AcrylicCard(Modifier.fillMaxWidth()) {
-                                Column(
-                                    Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                                ) {
-                                    Text(c.name, style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        "作者：${c.author} · 许可：${c.license}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                    Text(c.usage, style = MaterialTheme.typography.bodySmall)
-                                    OutlinedButton(onClick = {
-                                        runCatching {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(c.url)))
-                                        }
-                                    }) {
-                                        Text(
-                                            c.url,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1,
-                                        )
+                Text(
+                    "▾",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(start = 4.dp).rotate(arrowRot),
+                )
+            }
+            AnimatedVisibility(visible = creditsExpanded, enter = m.revealEnter, exit = m.revealExit) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    credits.forEach { c ->
+                        AcrylicCard(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(c.name, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "作者：" + c.author + " · 许可：" + c.license,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                Text(c.usage, style = MaterialTheme.typography.bodySmall)
+                                OutlinedButton(onClick = {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(c.url)))
                                     }
+                                }) {
+                                    Text(c.url, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                                 }
                             }
                         }
@@ -455,15 +493,10 @@ fun SettingsScreen() {
         }
     }
 
-    if (showChangelog) {
-        ChangelogPage(onClose = { showChangelog = false })
-    }
-    if (showAppearance) AppearancePage(onClose = { showAppearance = false })
-    if (showSchedulePage) ScheduleSettingPage(onClose = { showSchedulePage = false })
-    if (showMotionPage) MotionSettingPage(onClose = { showMotionPage = false })
-    if (showWidgetPage) WidgetSettingPage(onClose = { showWidgetPage = false })
+    if (showUpdate) UpdateDialog(onDismiss = { showUpdate = false })
+    if (showPrivacy) PrivacyPolicyDialog(onClose = { showPrivacy = false })
+    if (showChangelog) ChangelogPage(onClose = { showChangelog = false })
 }
-
 /** 主页面「外观」那一行的当前值摘要（改完二级页返回时自动跟着变，因为读的是状态） */
 private fun appearanceSummary(): String {
     val mode = when (ThemePrefs.themeMode.value) {
@@ -809,7 +842,7 @@ fun ChangelogPage(onClose: () -> Unit) {
                     Column(Modifier.weight(1f)) {
                         Text("📋 更新日志", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "当前 v${BuildConfig.VERSION_NAME} · 共 ${changelog.size} 个版本",
+                            "当前 v${BuildConfig.VERSION_NAME} · 这里列最近 $CHANGELOG_SHOWN 个版本（历史共 ${changelog.size} 个）",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                         )
@@ -825,7 +858,7 @@ fun ChangelogPage(onClose: () -> Unit) {
                     ),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(changelog) { (ver, desc) ->
+                    items(changelog.take(CHANGELOG_SHOWN)) { (ver, desc) ->
                         val isCurrent = ver == currentVer
                         AcrylicCard(Modifier.fillMaxWidth()) {
                             Column(
@@ -854,7 +887,44 @@ fun ChangelogPage(onClose: () -> Unit) {
                             }
                         }
                     }
+                    if (changelog.size > CHANGELOG_SHOWN) {
+                        item {
+                            OlderVersionsCard(
+                                olderHeader = changelog[CHANGELOG_SHOWN].first,
+                                olderCount = changelog.size - CHANGELOG_SHOWN,
+                            )
+                        }
+                    }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * 更新日志页底部：App 里只列最近 [CHANGELOG_SHOWN] 个版本，更早的指向仓库里的 CHANGELOG.md。
+ *
+ * 不把 78 个版本全塞进 App：一份历史日志在 dex 里只是字符串，但页面越拉越长，
+ * 而真正会往回翻的只有极少数人，给他们一个确切去处比无限加长列表更有用。
+ */
+@Composable
+private fun OlderVersionsCard(olderHeader: String, olderCount: Int) {
+    val context = LocalContext.current
+    AcrylicCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("更早的 $olderCount 个版本", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "App 里只列最近 $CHANGELOG_SHOWN 个版本。$olderHeader 及以前（一直到最初的版本）的完整记录都在仓库的 CHANGELOG.md 里，" +
+                    "按版本号从新到旧排好，改了什么、为什么改、怎么验的都在。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+            )
+            OutlinedButton(onClick = {
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(CHANGELOG_URL)))
+                }
+            }) {
+                Text("在浏览器打开 CHANGELOG.md", style = MaterialTheme.typography.labelMedium)
             }
         }
     }
@@ -864,7 +934,7 @@ fun ChangelogPage(onClose: () -> Unit) {
  * 检查更新弹窗 v4（审查 U1-U7 修复）：sha256/包名校验 · 可取消 · 旋转不丢 · 安装预检 · 残包清理。
  *
  * v4.18：改为 public 并支持 [prefetched]——启动时自动检查已拿到结果，直接复用，不再重复请求 GitHub。
- * v5.3：已是最新版本时在弹窗内补显本版更新内容，并提供「📋 全部日志」进入 [ChangelogPage]。
+ * v5.3：已是最新版本时在弹窗内补显本版更新内容，并提供「📋 更新日志」进入 [ChangelogPage]。
  */
 @Composable
 fun UpdateDialog(onDismiss: () -> Unit, prefetched: UpdateCheck? = null) {
@@ -1115,7 +1185,7 @@ fun UpdateDialog(onDismiss: () -> Unit, prefetched: UpdateCheck? = null) {
                     }
                 }
                 !checking -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(onClick = { showAllLog = true }) { Text("📋 全部日志") }
+                    TextButton(onClick = { showAllLog = true }) { Text("📋 更新日志") }
                     TextButton(onClick = onDismiss) { Text("关闭") }
                 }
             }

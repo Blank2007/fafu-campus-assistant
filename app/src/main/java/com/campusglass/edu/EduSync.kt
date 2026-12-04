@@ -43,6 +43,13 @@ object EduSync {
         val courses: List<Course> = emptyList(),
         /** 课表相关的提示（解析告警 / 一节课都没解析出来），null 表示正常 */
         val scheduleNote: String? = null,
+        /**
+         * 本轮是否被教务的「先完成教学评价」拦住了（v6.8）。
+         *
+         * 被拦时成绩 / 班级课表 / 培养计划 / 等级考试 / 个人信息都会抓到同一个拦截页，
+         * 这时候逐页报「抓取失败」只会让结果页堆五条糊话，改成一句「先去评教」更有用。
+         */
+        val evalRequired: Boolean = false,
     ) {
         val ok: Boolean get() = failedPages.isEmpty()
     }
@@ -55,12 +62,15 @@ object EduSync {
      */
     fun sync(session: ZfsoftClient.Session, studentId: String, name: String): Outcome {
         val failed = mutableListOf<String>()
+        var evalRequired = false
 
         fun grab(page: String, gn: String, label: String): String =
             try {
                 session.fetchModuleHtml(studentId, name, page, gn)
             } catch (e: ZfsoftException) {
-                failed += label + "：" + (e.message ?: "抓取失败")
+                // 评教拦截不算「这页坏了」：单列一个标记，界面上换一句话说
+                if (e.message == ZfsoftClient.EVAL_REQUIRED) evalRequired = true
+                else failed += label + "：" + (e.message ?: "抓取失败")
                 ""
             }
 
@@ -71,6 +81,7 @@ object EduSync {
             try {
                 session.fetchModuleHtml(studentId, name, page, gn, includeName = false)
             } catch (e: ZfsoftException) {
+                if (e.message == ZfsoftClient.EVAL_REQUIRED) evalRequired = true
                 ""
             }
 
@@ -79,7 +90,8 @@ object EduSync {
             try {
                 session.fetchPlanHtml(studentId, name)
             } catch (e: ZfsoftException) {
-                failed += "培养计划：" + (e.message ?: "抓取失败")
+                if (e.message == ZfsoftClient.EVAL_REQUIRED) evalRequired = true
+                else failed += "培养计划：" + (e.message ?: "抓取失败")
                 ""
             }
 
@@ -90,6 +102,21 @@ object EduSync {
         val levelHtml = grab(PAGE_LEVEL, GN_LEVEL, "等级考试")
         val retakeHtml = grabOptional(PAGE_RETAKE, GN_RETAKE)
         val scheduleHtml = grab(PAGE_SCHEDULE, GN_SCHEDULE, "课表")
+
+        // v6.8：历年成绩 + 个人信息都是「顺带多抓一页」，失败就当没有，不进 failedPages ——
+        // 这两块是加分项，不该让整轮同步显示成「有页面失败」。
+        val allGradeHtml = try {
+            session.fetchAllGradesHtml(studentId, name)
+        } catch (e: ZfsoftException) {
+            if (e.message == ZfsoftClient.EVAL_REQUIRED) evalRequired = true
+            ""
+        }
+        val profileHtml = try {
+            session.fetchProfileHtml(studentId, name)
+        } catch (e: ZfsoftException) {
+            if (e.message == ZfsoftClient.EVAL_REQUIRED) evalRequired = true
+            ""
+        }
 
         val result = EduParser.parseAll(
             examHtml, gradeHtml, classHtml, planHtml, levelHtml, retakeHtml,
@@ -106,6 +133,29 @@ object EduSync {
             scheduleHtml.isBlank() -> null                     // 页面本身抓失败，failed 里已有提示
             else -> parsed.warnings.firstOrNull() ?: "课表里没解析出课程，课表保持原样"
         }
-        return Outcome(result, failed, parsed.courses, note)
+        // 历年成绩：拿到「全部」页就用它（含本学期），没拿到就退回本学期那一页，
+        // 至少保证「学分进度」不会因为一次 POST 失败就整块变成 0。
+        val history = EduParser.parseHistory(if (allGradeHtml.isBlank()) gradeHtml else allGradeHtml)
+        val scheduleExtra = EduParser.parseScheduleExtra(scheduleHtml)
+        // 学院 / 专业 / 行政班：成绩页表头是第一来源，被评教拦住时退回个人信息页（v6.8.1）
+        val profile = EduParser.parseProfile(profileHtml)
+        val snapshot = result.snapshot.copy(
+            history = history,
+            profile = profile,
+            // 姓名只用于学业页打招呼（v6.8.2）：登录时从首页 id="xhxm" 读到，读不到就是空串
+            studentName = name.trim(),
+            college = result.snapshot.college.ifBlank { profile.college },
+            profession = result.snapshot.profession.ifBlank { profile.profession },
+            clazz = result.snapshot.clazz.ifBlank { profile.clazz },
+            unscheduled = scheduleExtra.unscheduled,
+            intern = scheduleExtra.intern,
+        )
+        return Outcome(
+            result = EduParser.Result(snapshot, result.warnings),
+            failedPages = failed,
+            courses = parsed.courses,
+            scheduleNote = note,
+            evalRequired = evalRequired,
+        )
     }
 }

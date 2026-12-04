@@ -1,0 +1,385 @@
+
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.0 Transitional//EN">
+<HTML lang="gb2312">
+	<HEAD>
+		<title>现代教学管理信息系统</title>
+		<meta name="vs_snapToGrid" content="False">
+		<meta name="vs_showGrid" content="False">
+		<meta content="IE=EmulateIE7" http-equiv="X-UA-Compatible">
+		<meta content="text/html; charset=gb2312" http-equiv="Content-Type">
+		<meta content="gb2312" http-equiv="Content-Language">
+		<meta name="robots" content="all">
+		<meta name="author" content="作者信息">
+		<meta name="Copyright" content="版权信息">
+		<meta name="description" content="站点介绍">
+		<meta name="keywords" content="站点关键词">
+		<LINK rel="icon" type="image/x-icon" href="style/base/favicon.ico">
+			<LINK rel="stylesheet" type="text/css" href="style/base/jw.css" media="all">
+				<LINK rel="stylesheet" type="text/css" href="style/standard/jw.css" media="all">
+				<LINK rel="stylesheet" type="text/css" href="js/eaesyui/themes/default/easyui.css">
+					<script language="javascript" src="js/My97DatePicker/WdatePicker.js"></script>
+					<!-----------	<SCRIPT language="javascript">
+				function check() {				
+						alert("请问清楚上传途径，网上上传现不开放！。");
+					    return;
+				                     }						
+		</SCRIPT>-------------->
+						<script language="javascript" src="js/ddl.js"></script>
+						<script language="javascript" src="js/jquery-min.js"></script>
+						<script language="javascript" src="js/eaesyui/jquery.easyui.min.js"></script>
+						<script language="javascript">	
+							function show(obj){
+								$(obj).combobox({
+										url: './addlist/xshczdz.aspx',
+										valueField:'id',
+										textField:'text',
+										
+										onChange:function (newValue, oldValue){  
+											var urlStr  ="./addlist/xshczdz.aspx?name=" + encodeURI(encodeURIComponent(newValue)); 
+											$(obj).combobox("reload",urlStr);  
+										}  
+									}); 
+								};
+						</script>
+					<SCRIPT language="javascript">
+					
+		   function datePopUp()
+				{	
+					var field = window.event.srcElement.field;
+					var params = new Object();
+					params.value = document.all(field).value;
+					params.dateFormat = document.all(field).dateFormat;
+					var dateValue = ""
+
+
+					if (language())
+					{
+						dateValue = window.showModalDialog("calendar_English.htm", params, "help=no;status=no; dialogHeight:0px; dialogWidth:0px; dialogTop:0px; dialogLeft:0px");
+					}
+					else
+					{
+						dateValue = window.showModalDialog("calendar.htm", params, "help=no;status=no; dialogHeight:0px; dialogWidth:0px; dialogTop:0px; dialogLeft:0px");
+				
+					}
+					
+					
+					if (document.all(field).dateFormat == "ymd")
+						document.all(field).value = dateValue.replace(/[-\/.]/g,"");
+					else
+					{
+						document.all(field).value = dateValue;
+					}
+				}
+				function checkRDTSJ(obj){
+					var rdtsj=obj.value;
+					var reg=/((^((1[8-9]\d{2})|([2-9]\d{3}))(10|12|0?[13578])(3[01]|[12][0-9]|0?[1-9])$)|(^((1[8-9]\d{2})|([2-9]\d{3}))(11|0?[469])(30|[12][0-9]|0?[1-9])$)|(^((1[8-9]\d{2})|([2-9]\d{3}))(0?2)(2[0-8]|1[0-9]|0?[1-9])$)|(^([2468][048]00)(0?2)(29)$)|(^([3579][26]00)(0?2)(29)$)|(^([1][89][0][48])(0?2)(29)$)|(^([2-9][0-9][0][48])(0?2)(29)$)|(^([1][89][2468][048])(0?2)(29)$)|(^([2-9][0-9][2468][048])(0?2)(29)$)|(^([1][89][13579][26])(0?2)(29)$)|(^([2-9][0-9][13579][26])(0?2)(29)$))/;
+					if(!rdtsj.match(reg))
+					{
+						if (language())
+						{
+							alert("Time for joining League or Party is illegal!");
+						}
+						else
+						{
+							alert("入党(团)时间不合法！");
+						}
+						
+						obj.focus();
+						obj.select();
+					}
+				}
+				function btnXMPYXD()
+				{
+				var strMessage;
+				strMessage="请确认姓名拼音是否正确？单击“确定”表示校对确认。单击“取消”停止提交。";
+				
+				}
+				function language()
+				{
+					var lan=document.getElementById("hidLanguage").value;
+					if (lan=="English")
+					{
+						return true;
+					}
+					else
+					{
+						return false;
+					}
+				}
+				
+				function dq(obj,bs){
+			    	var xjsbh
+			    	//modify by lim 20110128 添加用户名
+			    	if (bs=="1"){xjsbh=window.showModalDialog('dqxz.aspx?xh=20260001&type=qr','选择地区','dialogWidth=750px;dialogHeight=450px;scrollbars=no;resizable=no');}
+			    	else
+			    	//modify by lim 20110128 添加用户名
+			    	{xjsbh=window.showModalDialog('dqxz.aspx?xh=20260001&type=x','选择地区','dialogWidth=750px;dialogHeight=450px;scrollbars=no;resizable=no');}
+			    	
+			  		if(xjsbh != "" && xjsbh != undefined){  	
+			  		document.getElementById(obj).value=xjsbh;
+			  		//document.getElementById('btCsd').value=xjsbh;
+			  		//document.getElementById('btCsd').innerText=xjsbh;
+			  	    }
+			  	}
+			
+					</SCRIPT>
+					<STYLE>.WebUserControl11showarrow { WIDTH: 98px; MARGIN-LEFT: -80px }
+	.WebUserControl11textboxwidth { WIDTH: 22px }
+	</STYLE>
+	</HEAD>
+	<BODY>
+		<form name="Form1" method="post" action="xsgrxx.aspx?xh=20260001&amp;gnmkdm=N121501" id="Form1" enctype="multipart/form-data">
+<input type="hidden" name="__VIEWSTATE" value="dDwtMTAzMzMzNjE4Njt0PDtsPGk8MD47PjtsPHQ8cDxsPGVuY3R5cGU7PjtsPG11bHRpcGFydC9mb3JtLWRhdGE7Pj47bDxpPDU+O2k8MTc+O2k8MTk+O2k8MjA+O2k8MjQ+O2k8NTQ+O2k8NTU+O2k8NTk+O2k8NjA+O2k8Njk+O2k8NzA+O2k8ODQ+O2k8ODU+O2k8MTAxPjtpPDExOT47aTwxMjA+O2k8MTI0PjtpPDEyNT47aTwxMzY+O2k8MTM3PjtpPDE0MT47aTwxNDI+O2k8MTU1PjtpPDE3ND47aTwxNzU+O2k8MTg5PjtpPDE5MD47aTwxOTk+O2k8MjAwPjtpPDIyND47aTwyMjU+O2k8MjI5PjtpPDIzMD47aTwyNTQ+O2k8MjU1PjtpPDI2ND47aTwyNjU+O2k8MjgzPjtpPDI4Nj47aTwyODc+O2k8MjkxPjtpPDI5Mj47aTwzMDM+O2k8MzA3PjtpPDMwOD47aTwzMTk+O2k8MzIxPjtpPDMyMz47aTwzMjU+O2k8MzI3PjtpPDM0Nz47aTwzNTE+O2k8MzUzPjtpPDM1Nz47PjtsPHQ8cDxwPGw8VGV4dDs+O2w8MjY2NzExMTAwOz4+Oz47Oz47dDxwPHA8bDxJbWFnZVVybDs+O2w8cmVhZGltYWdleHMuYXNweD94aD0yNjY3MTExMDAmdGltZXN0YW1wPTE0ODA1MTY5Mzkmc2VjcmV0PTdhYmY0MDQ3Yzk1ZGRiNmU5YzNiNzc2NzlhOWQ0NjcyOz4+Oz47Oz47dDxwPHA8bDxUZXh0Oz47bDzlu7rorq7nhafniYflpKflsI/kuI3otoXov4c0MGtcPGJyXD7nhafniYfmoLzlvI/kuLpCTVAvSlBHL0pQRUc7Pj47Pjs7Pjt0PHA8cDxsPFRleHQ7PjtsPDE7Pj47Pjs7Pjt0PHA8cDxsPFRleHQ7PjtsPOWQleWwkeS8nzs+Pjs+Ozs+O3Q8dDw7O2w8aTwxPjs+Pjs7Pjt0PHA8cDxsPFRleHQ7PjtsPOeUtzs+Pjs+Ozs+O3Q8cDxwPGw8VGV4dDs+O2w8MjAyNi0wOS0wNTs+Pjs+Ozs+O3Q8cDxwPGw8VGV4dDs+O2w8MjAyNi0wOS0wNTs+Pjs+Ozs+O3Q8cDxwPGw8VGV4dDs+O2w8MjAwNy0xMC0xNzs+Pjs+Ozs+O3Q8cDxwPGw8VGV4dDs+O2w8MjAwNy0xMC0xNzs+Pjs+Ozs+O3Q8dDxwPHA8bDxEYXRhVGV4dEZpZWxkO0RhdGFWYWx1ZUZpZWxkOz47bDxtem1jO216bWM7Pj47Pjt0PGk8NTg+O0A85rGJ5pePO1xlO+axieaXjzvokpnlj6Tml4875Zue5pePO+iLl+aXjzvlgqPml4875YKI5YOz5pePO+iXj+aXjzvlo67ml4875pyd6bKc5pePO+mrmOWxseaXjzvnurPopb/ml4875biD5pyX5pePO+mYv+aYjOaXjzvmgJLml4876YSC5rip5YWL5pePO+mEguS8puaYpeaXjzvotavlk7Lml4876Zeo5be05pePO+eZveaXjzvkv53lronml4875biD5L6d5pePO+i+vuaWoeWwlOaXjzvlvrfmmILml4875Lic5Lmh5pePO+S+l+aXjzvni6zpvpnml4875L+E572X5pav5pePO+WTiOWwvOaXjzvlk4jokKjlhYvml4875Z+66K+65pePO+S6rOaXjzvmma/poofml4875p+v5bCU5YWL5a2c5pePO+aLieelnOaXjzvpu47ml48754+e5be05pePO+a7oeaXjzvmr5vljZfml4875Lur5L2s5pePO+aZruexs+aXjzvnvozml4875pKS5ouJ5pePO+eVsuaXjzvmsLTml4875aGU5ZCJ5YWL5pePO+WhlOWhlOWwlOaXjzvlnJ/lrrbml4875Luh5L2s5pePO+Wcn+aXjzvkvaTml48757u05ZC+5bCU5pePO+S5jOWtnOWIq+WFi+aXjzvplKHkvK/ml48755G25pePO+ijleWbuuaXjzvlvZ3ml487PjtAPOaxieaXjztcZTvmsYnml4876JKZ5Y+k5pePO+WbnuaXjzvoi5fml4875YKj5pePO+WCiOWDs+aXjzvol4/ml4875aOu5pePO+acnemynOaXjzvpq5jlsbHml48757qz6KW/5pePO+W4g+acl+aXjzvpmL/mmIzml4875oCS5pePO+mEgua4qeWFi+aXjzvphILkvKbmmKXml4876LWr5ZOy5pePO+mXqOW3tOaXjzvnmb3ml4875L+d5a6J5pePO+W4g+S+neaXjzvovr7mlqHlsJTml4875b635piC5pePO+S4nOS5oeaXjzvkvpfml48754us6b6Z5pePO+S/hOe9l+aWr+aXjzvlk4jlsLzml4875ZOI6JCo5YWL5pePO+WfuuivuuaXjzvkuqzml4875pmv6aKH5pePO+afr+WwlOWFi+WtnOaXjzvmi4nnpZzml4876buO5pePO+ePnuW3tOaXjzvmu6Hml4875q+b5Y2X5pePO+S7q+S9rOaXjzvmma7nsbPml487576M5pePO+aSkuaLieaXjzvnlbLml4875rC05pePO+WhlOWQieWFi+aXjzvloZTloZTlsJTml4875Zyf5a625pePO+S7oeS9rOaXjzvlnJ/ml4875L2k5pePO+e7tOWQvuWwlOaXjzvkuYzlrZzliKvlhYvml4876ZSh5Lyv5pePO+eRtuaXjzvoo5Xlm7rml4875b2d5pePOz4+Oz47Oz47dDxwPHA8bDxUZXh0Oz47bDzmsYnml487Pj47Pjs7Pjt0PHQ8cDxwPGw8RGF0YVRleHRGaWVsZDtEYXRhVmFsdWVGaWVsZDs+O2w8amdtYztqZ21jOz4+Oz47dDxpPDE+O0A8XGU7PjtAPFxlOz4+Oz47Oz47dDx0PHA8cDxsPERhdGFUZXh0RmllbGQ7RGF0YVZhbHVlRmllbGQ7PjtsPFpaTU1tYztaWk1NbWM7Pj47Pjt0PGk8MTU+O0A85YWx6Z2S5Zui5ZGYO1xlO+S4reWFseWFmuWRmDvkuK3lhbHpooTlpIflhZrlkZg75YWx6Z2S5Zui5ZGYO+awkemdqeWFmuWRmDvmsJHnm5/nm5/lkZg75rCR5bu65Lya5ZGYO+awkei/m+S8muWRmDvlhpzlt6XlhZrlhZrlkZg76Ie05YWs5YWa5YWa5ZGYO+S5neS4ieWtpuekvuekvuWRmDvlj7Dnm5/nm5/lkZg75peg5YWa5rS+5rCR5Li75Lq65aOrO+e+pOS8lzs+O0A85YWx6Z2S5Zui5ZGYO1xlO+S4reWFseWFmuWRmDvkuK3lhbHpooTlpIflhZrlkZg75YWx6Z2S5Zui5ZGYO+awkemdqeWFmuWRmDvmsJHnm5/nm5/lkZg75rCR5bu65Lya5ZGYO+awkei/m+S8muWRmDvlhpzlt6XlhZrlhZrlkZg76Ie05YWs5YWa5YWa5ZGYO+S5neS4ieWtpuekvuekvuWRmDvlj7Dnm5/nm5/lkZg75peg5YWa5rS+5rCR5Li75Lq65aOrO+e+pOS8lzs+Pjs+Ozs+O3Q8cDxwPGw8VGV4dDs+O2w85YWx6Z2S5Zui5ZGYOz4+Oz47Oz47dDxwPHA8bDxUZXh0Oz47bDwxMzgwODUwMDA3MDs+Pjs+Ozs+O3Q8cDxwPGw8VGV4dDs+O2w8MTM4MDg1MDAwNzA7Pj47Pjs7Pjt0PHA8cDxsPFRleHQ7PjtsPOemj+W7uuecgTs+Pjs+Ozs+O3Q8cDxwPGw8VGV4dDs+O2w856aP5bu655yBOz4+Oz47Oz47dDxwPHA8bDxUZXh0Oz47bDwzNjIzMDA7Pj47Pjs7Pjt0PHA8cDxsPFRleHQ7PjtsPDM2MjMwMDs+Pjs+Ozs+O3Q8dDxwPHA8bDxEYXRhVGV4dEZpZWxkO0RhdGFWYWx1ZUZpZWxkOz47bDxtYzttYzs+Pjs+O3Q8aTwxPjtAPC0t6YCJ5oup55yB5Lu9LS07PjtAPFxlOz4+Oz47Oz47dDxwPHA8bDxUZXh0Oz47bDwzNTA1ODMyMDA3MTAxNzAwMTg7Pj47Pjs7Pjt0PHA8cDxsPFRleHQ7PjtsPDM1MDU4MzIwMDcxMDE3MDAxODs+Pjs+Ozs+O3Q8cDxwPGw8VGV4dDs+O2w85pys56eROz4+Oz47Oz47dDxwPHA8bDxUZXh0Oz47bDzmnKznp5E7Pj47Pjs7Pjt0PHA8cDxsPFRleHQ7PjtsPOS6uuW3peaZuuiDveS4juiHquWKqOWMluWtpumZojs+Pjs+Ozs+O3Q8cDxwPGw8VGV4dDs+O2w85Lq65bel5pm66IO95LiO6Ieq5Yqo5YyW5a2m6ZmiOz4+Oz47Oz47dDxwPHA8bDxUZXh0Oz47bDznpo/lu7rnnIHms4nlt57luILljZflronluILmuqrnvo7ooZfpgZPpvpnmlrDot68yOOWPt+aBkuWkp+W+oeaZrzjlj7fmpbwzMDE7Pj47Pjs7Pjt0PHA8cDxsPFRleHQ7PjtsPOemj+W7uuecgeazieW3nuW4guWNl+WuieW4gua6que+juihl+mBk+m+meaWsOi3rzI45Y+35oGS5aSn5b6h5pmvOOWPt+alvDMwMTs+Pjs+Ozs+O3Q8cDxwPGw8VGV4dDs+O2w855S15a2Q56eR5a2m5LiO5oqA5pyvOz4+Oz47Oz47dDxwPHA8bDxUZXh0Oz47bDznlLXlrZDnp5HlrabkuI7mioDmnK87Pj47Pjs7Pjt0PHA8cDxsPFRleHQ7PjtsPDI257qn55S15a2Q56eR5a2m5LiO5oqA5pyvM+ePrTs+Pjs+Ozs+O3Q8cDxwPGw8VGV4dDs+O2w8MjbnuqfnlLXlrZDnp5HlrabkuI7mioDmnK8z54+tOz4+Oz47Oz47dDxwPHA8bDxUZXh0Oz47bDw0Oz4+Oz47Oz47dDxwPHA8bDxUZXh0Oz47bDw0Oz4+Oz47Oz47dDxwPHA8bDxWaXNpYmxlOz47bDxvPGY+Oz4+Oz47Oz47dDxwPHA8bDxWaXNpYmxlOz47bDxvPGY+Oz4+Oz47Oz47dDx0PHA8cDxsPFZpc2libGU7PjtsPG88Zj47Pj47Pjs7bDxpPDA+Oz4+Ozs+O3Q8cDxwPGw8VGV4dDs+O2w85pyJOz4+Oz47Oz47dDxwPHA8bDxUZXh0Oz47bDzmnIk7Pj47Pjs7Pjt0PHA8cDxsPFZpc2libGU7PjtsPG88Zj47Pj47Pjs7Pjt0PHA8cDxsPFRleHQ7PjtsPDIwMjY7Pj47Pjs7Pjt0PHA8cDxsPFRleHQ7PjtsPDIwMjY7Pj47Pjs7Pjt0PHA8cDxsPFZpc2libGU7PjtsPG88Zj47Pj47Pjs7Pjt0PDtsPGk8MT47aTw0PjtpPDU+Oz47bDx0PDtsPGk8MD47aTwxPjs+O2w8dDxwPHA8bDxUZXh0Oz47bDwyNjM1MDU4MzE1NzM4Mjs+Pjs+Ozs+O3Q8cDxwPGw8VGV4dDs+O2w8MjYzNTA1ODMxNTczODI7Pj47Pjs7Pjs+Pjt0PDtsPGk8MT47PjtsPHQ8cDxwPGw8VmlzaWJsZTs+O2w8bzx0Pjs+Pjs+Ozs+Oz4+O3Q8O2w8aTwxPjtpPDI+Oz47bDx0PHA8cDxsPFRleHQ7PjtsPFxlOz4+Oz47Oz47dDxwPHA8bDxUZXh0O1Zpc2libGU7PjtsPFxlO288dD47Pj47Pjs7Pjs+Pjs+Pjt0PHA8bDxWaXNpYmxlOz47bDxvPGY+Oz4+O2w8aTwxPjtpPDM+O2k8NT47PjtsPHQ8O2w8aTwwPjs+O2w8dDx0PHA8cDxsPERhdGFUZXh0RmllbGQ7RGF0YVZhbHVlRmllbGQ7PjtsPG1jO2RtOz4+Oz47dDxpPDE+O0A8LS3pgInmi6nnnIHku70tLTs+O0A8XGU7Pj47bDxpPDA+Oz4+Ozs+Oz4+O3Q8O2w8aTwwPjs+O2w8dDx0PDt0PGk8MT47QDwtLemAieaLqeWcsOWMui0tOz47QDxcZTs+PjtsPGk8MD47Pj47Oz47Pj47dDw7bDxpPDE+Oz47bDx0PHQ8O3Q8aTwxPjtAPC0t6YCJ5oup5Y6/5biCLS07PjtAPFxlOz4+Oz47Oz47Pj47Pj47dDxwPGw8VmlzaWJsZTs+O2w8bzxmPjs+PjtsPGk8MT47aTwzPjtpPDU+Oz47bDx0PDtsPGk8MD47PjtsPHQ8dDxwPHA8bDxEYXRhVGV4dEZpZWxkO0RhdGFWYWx1ZUZpZWxkOz47bDxtYztkbTs+Pjs+O3Q8aTwxPjtAPC0t6YCJ5oup55yB5Lu9LS07PjtAPFxlOz4+O2w8aTwwPjs+Pjs7Pjs+Pjt0PDtsPGk8MD47PjtsPHQ8dDw7dDxpPDE+O0A8LS3pgInmi6nlnLDljLotLTs+O0A8XGU7Pj47bDxpPDA+Oz4+Ozs+Oz4+O3Q8O2w8aTwwPjs+O2w8dDx0PDt0PGk8MT47QDwtLemAieaLqeWOv+W4gi0tOz47QDxcZTs+Pjs+Ozs+Oz4+Oz4+O3Q8cDxsPFZpc2libGU7PjtsPG88Zj47Pj47bDxpPDM+Oz47bDx0PDtsPGk8MD47PjtsPHQ8dDxwPHA8bDxEYXRhVGV4dEZpZWxkO0RhdGFWYWx1ZUZpZWxkOz47bDx4Ym1jO3hiZG07Pj47Pjt0PGk8MT47QDxcZTs+O0A8XGU7Pj47Pjs7Pjs+Pjs+Pjt0PHA8bDxWaXNpYmxlOz47bDxvPGY+Oz4+Ozs+O3Q8cDxwPGw8VGV4dDs+O2w8Jm5ic3BcOzs+Pjs+Ozs+O3Q8cDxsPFZpc2libGU7PjtsPG88Zj47Pj47bDxpPDM+Oz47bDx0PEAwPDs7Ozs7Ozs7Ozs+Ozs+Oz4+O3Q8cDw7cDxsPG9uY2xpY2s7PjtsPHdpbmRvdy5jbG9zZSgpXDs7Pj4+Ozs+Oz4+Oz4+Oz4RIMSFD682VOmpvWHa6ef+e2bxHw==" />
+
+			<input name="hidLanguage" id="hidLanguage" type="hidden" />
+			<div style="DISPLAY: none" class="toolbox">
+				<!-- 按钮 -->
+				<div class="buttonbox"></div>
+				<!-- 按钮 -->
+				<!-- 过滤条件开始 -->
+				<!-- 过滤条件结束 -->
+				<!-- 过滤条件结束 -->
+				<p class="toolbox_fot"><em></em></p>
+			</div>
+			<!-- 多功能操作区 -->
+			<!-- 内容显示区开始 -->
+			<div class="main_box">
+				<div class="mid_box">
+					<div class="title">
+						<p><FONT face="宋体"></FONT> 
+							<!-- 查询得到的数据量显示区域 --></p>
+					</div>
+					<!-- From内容 --><span class="formbox">
+						<table class="formlist" width="100%" align="center">
+							<tr>
+								<TD class="trbg1"><span id="lbxsgrxx_xh">学号：</span></TD>
+								<TD><span id="xh">20260001</span></TD>
+								<TD class="trbg1"><span id="lbxsgrxx_xszh">学生证号：</span></TD>
+								<TD colSpan="2"><span id="lbl_xszh"></span></TD>
+								<td class="trbg1" width="183"><span id="lbxsgrxx_sjlx">手机类型：</span></td>
+								<td width="165"><span id="lbl_TELLX"></span></td>
+								<td rowSpan="6"><img id="xszp" src="" alt="照片" align="AbsMiddle" border="0" height="210" width="150" /><br>
+									<span id="Label5"><b><font color="Red">建议照片大小不超过40k<br>照片格式为BMP/JPG/JPEG</font></b></span></td>
+							</tr>
+							<tr>
+								<TD class="trbg1"><span id="lbxsgrxx_xm">姓名：</span></TD>
+								<TD><span id="xm">张三</span></TD>
+								<TD class="trbg1"><span id="lbxsgrxx_pyfx">培养方向：</span></TD>
+								<TD colSpan="2"><span id="lbl_pyfx"></span></TD>
+								<td class="trbg1" width="183"><span id="lbxsgrxx_sjhm">手机号码：</span></td>
+								<td width="165"><span id="lbl_TELNUMBER"></span></td>
+							</tr>
+							<tr>
+								<TD class="trbg1"><span id="lbxsgrxx_cym">曾用名：</span></TD>
+								<TD>
+									<P></P>
+									<P><span id="lbl_zym"></span></P>
+								</TD>
+								<TD class="trbg1"><span id="lbxsgrxx_zyfx">专业方向：</span></TD>
+								<TD colSpan="2"><span id="lbl_zyfx"></span></TD>
+								<td class="trbg1" width="183"><span id="lbxsgrxx_jtyb">家庭邮编：</span></td>
+								<td width="165"><span id="lbl_jtyb"></span></td>
+							</tr>
+							<tr>
+								<TD class="trbg1"><span id="lbxsgrxx_xb">性别：</span></TD>
+								<TD><span id="lbl_xb">男</span></TD>
+								<TD class="trbg1"><span id="lbxsgrxx_rxrq">入学日期：</span></TD>
+								<TD colSpan="2"><span id="lbl_rxrq">2026-09-05</span></TD>
+								<td class="trbg1" width="183"><span id="lbxsgrxx_jtdh">家庭电话：</span></td>
+								<td width="165"><span id="lbl_jtdh"></span></td>
+							</tr>
+							<tr>
+								<TD class="trbg1"><span id="lbxsgrxx_csrq">出生日期：</span></TD>
+								<TD><span id="lbl_csrq"></span></TD>
+								<TD class="trbg1"><span id="lbxsgrxx_byzx">毕业中学：</span></TD>
+								<TD colSpan="2"><span id="lbl_byzx"></span></TD>
+								<td class="trbg1" width="183"><span id="lbxsgrxx_fqxm">父亲姓名：</span></td>
+								<td width="165"><span id="lbl_fqxm"></span></td>
+							</tr>
+							<tr>
+								<TD class="trbg1"><span id="lbxsgrxx_mz">民族：</span></TD>
+								<TD><span id="lbl_mz"></span></TD>
+								<TD class="trbg1"><span id="lbxsgrxx_ssh">宿舍号：</span></TD>
+								<TD colSpan="2"><span id="lbl_ssh"></span></TD>
+								<TD class="trbg1" width="183"><span id="lbxsgrxx_fqdw">父亲单位：</span></TD>
+								<TD width="165"><span id="lbl_fqdw"></span></TD>
+							</tr>
+							<tr>
+								<TD class="trbg1"><span id="lbxsgrxx_jg">籍贯：</span></TD>
+								<TD><SPAN style="BORDER-BOTTOM: red 0px solid; BORDER-LEFT: red 0px solid; WIDTH: 18px; BORDER-TOP: red 0px solid; BORDER-RIGHT: red 0px solid">
+									</SPAN><span id="lbl_jg"></span></TD>
+								<TD class="trbg1"><span id="lbxsgrxx_dzyx">电子邮箱：</span></TD>
+								<TD colSpan="2"><span id="lbl_dzyxdz"></span></TD>
+								<TD class="trbg1" width="183"><span id="lbxsgrxx_fqdwyb">父亲单位邮编：</span></TD>
+								<TD width="165"><span id="lbl_fqdwyb"></span></TD>
+								<td><input name="File1" id="File1" type="file" class="text_nor" onclick="return check();" size="8" /></td>
+							</tr>
+							<tr>
+								<TD class="trbg1" height="7"><span id="lbxsgrxx_zzmm">政治面貌：</span></TD>
+								<TD height="7"><span id="lbl_zzmm"></span></TD>
+								<TD class="trbg1" height="7"><span id="lbxsgrxx_lxdh">联系电话：</span></TD>
+								<TD height="7" colSpan="2"><span id="lbl_lxdh"></span></TD>
+								<TD class="trbg1" height="7" width="183"><span id="lbxsgrxx_mqxm">母亲姓名：</span></TD>
+								<TD height="7" width="165"><span id="lbl_mqxm"></span></TD>
+								<td height="7" align="center"></td>
+							</tr>
+							<tr>
+								<TD class="trbg1"><span id="lbxsgrxx_lydq">来源地区：</span></TD>
+								<TD><span id="lbl_lydq"></span></TD>
+								<TD class="trbg1"><span id="lbxsgrxx_yzbm">邮政编码：</span></TD>
+								<TD colSpan="2"><span id="lbl_yzbm"></span></TD>
+								<TD class="trbg1" width="183"><span id="lbxsgrxx_mqdw">母亲单位：</span></TD>
+								<TD width="165"><span id="lbl_mqdw"></span></TD>
+								<td align="center"></td>
+							</tr>
+							<tr>
+								<td class="trbg1"><span id="lbxsgrxx_lys">来源省：</span></td>
+								<td><span id="lbl_lys"></span></td>
+								<TD class="trbg1"><span id="lbxsgrxx_zkzh">准考证号：</span></TD>
+								<TD colSpan="2"><span id="lbl_zkzh"></span></TD>
+								<TD class="trbg1" width="183"><span id="lbxsgrxx_mqdwyb">母亲单位邮编：</span></TD>
+								<TD width="165"><span id="lbl_mqdwyb"></span></TD>
+								<td align="center">&nbsp;</td>
+							</tr>
+							<tr>
+								<TD class="trbg1"><span id="lbxsgrxx_csd">出生地：</span></TD>
+								<TD><span id="lbl_csd"></span></TD>
+								<TD class="trbg1"><span id="lbxsgrxx_sfzh">身份证号：</span></TD>
+								<TD colSpan="2"><span id="lbl_sfzh"></span></TD>
+								<TD class="trbg1" width="241" colSpan="2"><span id="lbxsgrxx_fqdwdhhsj">父亲单位电话或手机：</span></TD>
+								<TD><span id="lbl_fqdwdh"></span></TD>
+							</tr>
+							<tr>
+								<td class="trbg1"><span id="lbxsgrxx_jkzk">健康状况：</span></td>
+								<td><span id="lbl_jkzk"></span></td>
+								<TD class="trbg1"><span id="lbxsgrxx_xlcc">学历层次：</span></TD>
+								<TD colSpan="2"><span id="lbl_CC"></span></TD>
+								<TD class="trbg1" width="241" colSpan="2"><span id="lbxsgrxx_mqdwdhhsj">母亲单位电话或手机：</span></TD>
+								<TD><span id="lbl_mqdwdh"></span></TD>
+							</tr>
+							<tr>
+								<TD class="trbg1"><span id="lbxsgrxx_xy">学院：</span></TD>
+								<TD><span id="lbl_xy">人工智能与自动化学院</span></TD>
+								<TD class="trbg1"><span id="lbxsgrxx_gatm">港澳台码：</span></TD>
+								<TD colSpan="2"><span id="lbl_gatm"></span></TD>
+								<td class="trbg1" width="241" colSpan="2"><span id="lbxsgrxx_jtdz">家庭地址：</span></td>
+								<TD><span id="lbl_jtdz"></span></TD>
+							</tr>
+							<tr>
+								<TD class="trbg1"><span id="lbxsgrxx_x">系：</span></TD>
+								<TD><span id="lbl_xi"></span></TD>
+								<TD class="trbg1"><span id="lbxsgrxx_bdh">报到号：</span></TD>
+								<TD colSpan="2"><span id="lbl_bdh"></span></TD>
+								<TD class="trbg1" width="241" colSpan="2"><span id="lbxsgrxx_jtszd">家庭所在地（/省/县）：</span></TD>
+								<TD><span id="lbl_jtszd"></span></TD>
+							</tr>
+							<tr>
+								<TD id="TDzymc" class="trbg1"><span id="lbxsgrxx_zymc">专业名称：</span></TD>
+
+								<TD><span id="lbl_zymc">电子科学与技术</span></TD>
+								<TD id="TDsfgspydy" class="trbg1"><span id="lbxsgrxx_sfgspydy">是否高水平运动员：</span></TD>
+								<td colSpan="2"><span id="lbl_SFGSPYDY"></span></td>
+								<td class="trbg1" vAlign="top" rowSpan="4" width="183"><span id="lbxsgrxx_bz">备注：</span></td>
+								<td rowSpan="4" colSpan="2"><span id="lbl_bz"></span></td>
+							</tr>
+							<tr>
+								<TD class="trbg1"><span id="lbxsgrxx_jxbmc">教学班名称：</span></TD>
+								<TD><span id="lbl_JXBMC"></span></TD>
+								<TD id="TDyydj" class="trbg1"><span id="lbxsgrxx_yydj">英语等级：</span></TD>
+
+								<TD colSpan="2"><span id="lbl_yydj"></span></TD>
+							</tr>
+							<tr>
+								<TD class="trbg1"><span id="lbxsgrxx_xzb">行政班：</span></TD>
+								<TD><span id="lbl_xzb">26级电子科学与技术3班</span></TD>
+								<TD id="TDyycj" class="trbg1"><span id="lbxsgrxx_yycj">英语成绩：</span></TD>
+
+								<TD colSpan="2"><span id="lbl_YYCJ"></span></TD>
+							</tr>
+							<tr>
+								<TD id="TDxz" class="trbg1"><span id="lbxsgrxx_xz">学制：</span></TD>
+
+								<TD><span id="lbl_xz">4</span></TD>
+								<TD id="TDljbym" class="trbg1"><span id="lbxsgrxx_ljbym">录检表页码：</span></TD>
+
+								<TD colSpan="2"><span id="lbl_LJBYM"></span></TD>
+							</tr>
+							<tr>
+								<TD class="trbg1" height="39"><span id="lbxsgrxx_xxnx">学习年限：</span></TD>
+								<TD height="39"><span id="lbl_xxnx"></span></TD>
+								<TD class="trbg1" height="39"><span id="lbxsgrxx_tc">特长：</span></TD>
+								<TD height="39" colSpan="2"><span id="lbl_tc"></span></TD>
+								<td class="trbg1" height="39" width="241" colSpan="2"></td>
+								<TD height="39"></TD>
+							</tr>
+							<tr>
+								<TD class="trbg1" height="39"><span id="lbxsgrxx_xjzt">学籍状态：</span></TD>
+								<TD height="39"><span id="lbl_xjzt"></span></TD>
+								<TD class="trbg1" height="39"><span id="lbxsgrxx_rdsj">入党(团)时间：</span></TD>
+								<TD height="39" colSpan="2"><span id="lbl_RDSJ"></span></TD>
+								<td class="trbg1" height="39" width="241" colSpan="2"></td>
+								<TD height="39"></TD>
+							</tr>
+							<tr>
+								<TD class="trbg1" height="39"><span id="lbxsgrxx_dqszj">当前所在级：</span></TD>
+								<TD height="39"><span id="lbl_dqszj"></span></TD>
+								<TD id="TDccqj" class="trbg1" height="39"><span id="lbxsgrxx_hczdz">火车终点站：</span></TD>
+
+								<TD height="39" colSpan="2"><span id="lbl_ccqj"></span></TD>
+								<td class="trbg1" height="39" width="241" colSpan="2"><span id="lbxsgrxx_zmr">证明人：</span></td>
+								<TD height="39"></TD>
+							</tr>
+							<tr id="trksh">
+	<td class="trbg1"><span id="lbxsgrxx_ksh">考生号：</span></td>
+	<TD><span id="lbl_ksh"></span></TD>
+	<td class="trbg1"><span id="lbxsgrxx_xxxs">学习形式：</span></td>
+	<TD colspan="2"><span id="lbl_xxxs"></span></TD>
+	<TD class="trbg1" width="241" colspan="2"><span id="lblxmpyo" style="Z-INDEX: 0">姓名拼音：</span></TD>
+	<TD><FONT face="宋体"><span id="lbl_xmpyo" style="Z-INDEX: 0"></span></FONT></TD>
+</tr>
+
+							
+							
+							
+							
+							
+							
+							
+							
+							
+							
+							
+							
+							
+						</table>
+						<TABLE class="formlist" width="100%">
+							<TR>
+								<TD height="49"></TD>
+							</TR>
+						</TABLE>
+						
+					</span>
+					<div class="footbox"><em class="footbox_con"><FONT face="宋体"></FONT><span class="pagination"></span><span class="footbutton">
+								<div align="center"><input type="submit" name="Button1" value="提 交" id="Button1" class="button" /></div>
+							</span>
+							<!-- 底部按钮位置 --></em></div>
+				</div>
+			</div>
+		</form>
+		<SCRIPT language="javascript">
+function click() {
+	if (event.button==2) {  //改成button==2为禁止右键
+		if (language())
+		{
+			alert('Sorry, this function is forbidden!');
+		}
+		else
+		{
+			alert('对不起,禁止使用此功能.');
+		}
+	}
+}
+document.all.xszp.onmousedown=click
+		</SCRIPT>
+	</BODY>
+</HTML>

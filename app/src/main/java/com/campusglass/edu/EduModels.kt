@@ -85,6 +85,38 @@ data class Grade(
     val scoreValue: Double? get() = score.trim().toDoubleOrNull()
     /** 是否计入绩点（有成绩且有学分） */
     val counted: Boolean get() = credit > 0 && gpa != null
+
+    /**
+     * 是否通过（v6.8）。
+     *
+     * 三条判据按可靠度排：先认等级制文字（优秀/良好/中等/及格/合格/通过），再认百分制 60 分，
+     * 最后认绩点 1.0 —— 教务把「优秀」这类等级制成绩的绩点留空，只看绩点会漏算；
+     * 而只看分数又会把等级制的课当成没成绩。
+     */
+    val passed: Boolean
+        get() {
+            val s = score.trim()
+            if (s in PASS_WORDS) return true
+            if (s in FAIL_WORDS) return false
+            scoreValue?.let { return it >= 60.0 }
+            gpa?.let { return it >= 1.0 }
+            return false
+        }
+
+    /** 是否挂科（只看正考成绩，补考另有一列） */
+    val failed: Boolean
+        get() {
+            val s = score.trim()
+            if (s in FAIL_WORDS) return true
+            scoreValue?.let { return it < 60.0 }
+            gpa?.let { return it < 1.0 }
+            return false
+        }
+
+    private companion object {
+        val PASS_WORDS = setOf("优秀", "良好", "中等", "及格", "合格", "通过", "中")
+        val FAIL_WORDS = setOf("不及格", "不合格", "未通过")
+    }
 }
 
 /** 实践课 / 无上课时间的课程（tjkbcx.aspx 的「实践课(或无上课时间)信息」表） */
@@ -131,6 +163,93 @@ data class PlanCourse(
     val weeks: String,
 )
 
+/**
+ * 一个学期的成绩（v6.8）。
+ *
+ * 历年成绩页用 POST 把「学年 / 学期」都改成「全部」，一次返回所有学期，
+ * 再按 (学年, 学期) 分组。本学期的单科明细另有 [EduSnapshot.grades]，这里是汇总用。
+ */
+data class TermGrades(
+    val year: String,
+    val term: String,
+    val grades: List<Grade>,
+) {
+    val label: String
+        get() = when {
+            year.isBlank() && term.isBlank() -> "没标学期"
+            term.isBlank() -> year + " 学年"
+            else -> year + " 学年 第 " + term + " 学期"
+        }
+
+    /** 本学期学分合计（只算通过且有学分的） */
+    val credits: Double get() = grades.filter { it.passed }.sumOf { it.credit }
+
+    /** 本学期加权绩点 */
+    val weightedGpa: Double?
+        get() {
+            val counted = grades.filter { it.counted }
+            val c = counted.sumOf { it.credit }
+            if (c <= 0.0) return null
+            return counted.sumOf { (it.gpa ?: 0.0) * it.credit } / c
+        }
+}
+
+/**
+ * 个人信息里「够用又不敏感」的几项（v6.8）。
+ *
+ * 只取入学日期 / 宿舍号 / 学制：手机号、家庭电话、籍贯、父母单位这些一律不抓不存，
+ * 用户要的是「我哪年入学、住哪」，不是把学籍档案搬到手机上。
+ */
+data class StudentProfile(
+    val enterDate: String = "",
+    val dorm: String = "",
+    val studyYears: String = "",
+    /**
+     * 学院 / 专业 / 行政班（v6.8.1）。
+     *
+     * 这三项平时由成绩页表头给出，但成绩页是评教拦截的重灾区：一旦被拦，
+     * 「个人信息」整块就只剩入学日期，界面还得写「还没同步到学院班级」。
+     * 个人信息页（xsgrxx.aspx）自己就有这三行，所以顺手取一份当兜底。
+     */
+    val college: String = "",
+    val profession: String = "",
+    val clazz: String = "",
+) {
+    val isEmpty: Boolean
+        get() = enterDate.isBlank() && dorm.isBlank() && studyYears.isBlank() &&
+            college.isBlank() && profession.isBlank() && clazz.isBlank()
+}
+
+/**
+ * 毕业学分进度 / 学业预警（v6.8）。
+ *
+ * 全部在本地算：培养计划（要修哪些课、各多少学分）+ 已出分成绩（过没过）。
+ * 教务没有「学分进度」这个页面，所以口径要说清：学分按成绩单累计，缺口只列培养计划里的
+ * **必修课** —— 选修课本来就有选择余地，列成缺口会吓人。
+ */
+data class CreditProgress(
+    /** 培养计划总学分 */
+    val planCredits: Double,
+    /** 已通过学分（成绩单里通过且有学分的课，含计划外的选修） */
+    val earnedCredits: Double,
+    /** 培养计划里的课程门数 */
+    val planCourses: Int,
+    /** 其中已通过的门数（按课程名匹配） */
+    val passedCourses: Int,
+    /** 还没通过的必修课，按建议修读学期升序 */
+    val remainingRequired: List<PlanCourse>,
+    /** 挂科记录 */
+    val failed: List<Grade>,
+    /** 每学期加权绩点，学期升序 */
+    val gpaByTerm: List<Pair<String, Double?>>,
+) {
+    /** 学分完成度 0..1 */
+    val ratio: Float
+        get() = if (planCredits <= 0.0) 0f else (earnedCredits / planCredits).toFloat().coerceIn(0f, 1f)
+
+    val isEmpty: Boolean get() = planCredits <= 0.0 && earnedCredits <= 0.0 && planCourses == 0
+}
+
 /** 一次同步的完整结果 */
 data class EduSnapshot(
     val syncedAt: Long = 0L,
@@ -139,6 +258,11 @@ data class EduSnapshot(
     val college: String = "",
     val profession: String = "",
     val clazz: String = "",
+    /**
+     * 登录时从教务首页 id="xhxm"（形如「吕少伟同学」）读到的姓名（v6.8.2）。
+     * 只用来在学业页顶部打招呼，别处不显示；没有就空串，界面退化成不带名字的问候。
+     */
+    val studentName: String = "",
     val exams: List<Exam> = emptyList(),
     val grades: List<Grade> = emptyList(),
     val practice: List<PracticeCourse> = emptyList(),
@@ -149,10 +273,19 @@ data class EduSnapshot(
     val retakes: List<Exam> = emptyList(),
     /** 等级考试成绩（v6.3，xsdjkscx.aspx） */
     val levels: List<LevelExam> = emptyList(),
+    /** 历学年成绩（v6.8）：成绩页 POST「学年=全部 / 学期=全部」一次拉全，按学期分组 */
+    val history: List<TermGrades> = emptyList(),
+    /** 个人课表页「未安排上课时间的课程」（v6.8）：实践、军训这类没有固定节次的课 */
+    val unscheduled: List<PracticeCourse> = emptyList(),
+    /** 个人课表页「实习课信息」（v6.8），多数账号为空 */
+    val intern: List<PracticeCourse> = emptyList(),
+    /** 个人信息里够用又不敏感的三项（v6.8，xsgrxx.aspx） */
+    val profile: StudentProfile = StudentProfile(),
 ) {
     val isEmpty: Boolean
         get() = exams.isEmpty() && grades.isEmpty() && practice.isEmpty() &&
-            adjusts.isEmpty() && plan.isEmpty() && retakes.isEmpty() && levels.isEmpty()
+            adjusts.isEmpty() && plan.isEmpty() && retakes.isEmpty() && levels.isEmpty() &&
+            history.isEmpty() && unscheduled.isEmpty() && intern.isEmpty()
 
     /** 培养计划按建议修读学期分组，学期升序，学期 0（解析不出）排最后 */
     fun planByTerm(): List<Pair<Int, List<PlanCourse>>> =
@@ -177,6 +310,45 @@ data class EduSnapshot(
         get() = grades.filter {
             it.credit > 0 && (it.gpa != null || it.score.trim().isNotBlank() && it.score.trim() !in NO_CREDIT)
         }.sumOf { it.credit }
+
+    /** 所有成绩：本学期 + 历学年，按「学年|学期|课程名」去重（重修记录只留一条） */
+    val allGrades: List<Grade>
+        get() = (grades + history.flatMap { it.grades })
+            .distinctBy { (it.year + "|" + it.term + "|" + it.name).trim() }
+
+    /**
+     * 已通过学分（v6.8）：跨全部学期累计。
+     *
+     * 跟 [totalCredits] 的区别：那个只看本学期、且要求出过分；这个看所有学期、且要求真过了，
+     * 挂科的课不算学分 —— 学分进度用它。
+     */
+    val earnedCredits: Double
+        get() = allGrades.filter { it.passed && it.credit > 0 }.sumOf { it.credit }
+
+    /** 按学期分组的成绩：有历年数据用历年，只有本学期数据就只这一组 */
+    fun termGroups(): List<TermGrades> {
+        if (history.isNotEmpty()) return history.sortedBy { it.year + it.term }
+        return grades.groupBy { it.year to it.term }
+            .map { (k, v) -> TermGrades(k.first, k.second, v) }
+            .sortedBy { it.year + it.term }
+    }
+
+    /** 学分进度 / 学业预警，全部本地算（培养计划 + 全部成绩） */
+    fun creditProgress(): CreditProgress {
+        val all = allGrades
+        val passedNames = all.filter { it.passed }.map { it.name.trim() }.toSet()
+        return CreditProgress(
+            planCredits = planCredits,
+            earnedCredits = all.filter { it.passed && it.credit > 0 }.sumOf { it.credit },
+            planCourses = plan.size,
+            passedCourses = plan.count { it.name.trim() in passedNames },
+            remainingRequired = plan
+                .filter { it.nature.contains("必修") && it.name.trim() !in passedNames }
+                .sortedWith(compareBy({ if (it.term <= 0) Int.MAX_VALUE else it.term }, { it.name })),
+            failed = all.filter { it.failed },
+            gpaByTerm = termGroups().map { it.label to it.weightedGpa },
+        )
+    }
 
     private companion object {
         val NO_CREDIT = setOf("缓考", "缺考", "免修", "未出分")
@@ -228,13 +400,15 @@ object EduStore {
 
     // ---------------- 编解码 ----------------
 
-    private fun encode(s: EduSnapshot): String {
+    // internal：单测要验证快照存取不丢字段（v6.8.2 加姓名时漏过 key 就会静默丢）
+    internal fun encode(s: EduSnapshot): String {
         val o = JSONObject()
         o.put("syncedAt", s.syncedAt)
         o.put("termLabel", s.termLabel)
         o.put("college", s.college)
         o.put("profession", s.profession)
         o.put("clazz", s.clazz)
+        o.put("studentName", s.studentName)
         o.put("exams", JSONArray().apply {
             s.exams.forEach { e ->
                 put(JSONArray().apply {
@@ -243,15 +417,16 @@ object EduStore {
                 })
             }
         })
-        o.put("grades", JSONArray().apply {
-            s.grades.forEach { g ->
-                put(JSONArray().apply {
-                    put(g.year); put(g.term); put(g.code); put(g.name); put(g.nature)
-                    put(g.credit); put(g.score); put(g.gpa?.toString().orEmpty())
-                    put(g.makeupScore); put(g.retake); put(g.college); put(g.note)
-                })
-            }
-        })
+        // 成绩序列化成 12 项数组，本学期与历学年共用（格式必须一致，decode 端只有一份解析）
+        fun gradeArr(g: Grade): JSONArray = JSONArray().apply {
+            put(g.year); put(g.term); put(g.code); put(g.name); put(g.nature)
+            put(g.credit); put(g.score); put(g.gpa?.toString().orEmpty())
+            put(g.makeupScore); put(g.retake); put(g.college); put(g.note)
+        }
+        fun practiceArr(p: PracticeCourse): JSONArray = JSONArray().apply {
+            put(p.name); put(p.teacher); put(p.credit); put(p.weeks); put(p.time); put(p.place)
+        }
+        o.put("grades", JSONArray().apply { s.grades.forEach { put(gradeArr(it)) } })
         o.put("practice", JSONArray().apply {
             s.practice.forEach { p ->
                 put(JSONArray().apply { put(p.name); put(p.teacher); put(p.credit); put(p.weeks); put(p.time); put(p.place) })
@@ -286,10 +461,29 @@ object EduStore {
                 })
             }
         })
+        o.put("history", JSONArray().apply {
+            s.history.forEach { t ->
+                put(JSONObject().apply {
+                    put("year", t.year)
+                    put("term", t.term)
+                    put("grades", JSONArray().apply { t.grades.forEach { put(gradeArr(it)) } })
+                })
+            }
+        })
+        o.put("unscheduled", JSONArray().apply { s.unscheduled.forEach { put(practiceArr(it)) } })
+        o.put("intern", JSONArray().apply { s.intern.forEach { put(practiceArr(it)) } })
+        o.put("profile", JSONObject().apply {
+            put("enterDate", s.profile.enterDate)
+            put("dorm", s.profile.dorm)
+            put("studyYears", s.profile.studyYears)
+            put("college", s.profile.college)
+            put("profession", s.profile.profession)
+            put("clazz", s.profile.clazz)
+        })
         return o.toString()
     }
 
-    private fun decode(raw: String): EduSnapshot {
+    internal fun decode(raw: String): EduSnapshot {
         val o = JSONObject(raw)
         fun arr(key: String): JSONArray = o.optJSONArray(key) ?: JSONArray()
         fun str(a: JSONArray, i: Int): String = a.optString(i, "")
@@ -303,15 +497,19 @@ object EduStore {
                 form = str(a, 6), seat = str(a, 7), campus = str(a, 8), courseNo = str(a, 9),
             )
         }
-        val grades = (0 until arr("grades").length()).map { i ->
-            val a = arr("grades").getJSONArray(i)
-            Grade(
-                year = str(a, 0), term = str(a, 1), code = str(a, 2), name = str(a, 3),
-                nature = str(a, 4), credit = dbl(a, 5), score = str(a, 6),
-                gpa = str(a, 7).toDoubleOrNull(), makeupScore = str(a, 8),
-                retake = str(a, 9), college = str(a, 10), note = str(a, 11),
-            )
-        }
+        fun gradeOf(a: JSONArray): Grade = Grade(
+            year = str(a, 0), term = str(a, 1), code = str(a, 2), name = str(a, 3),
+            nature = str(a, 4), credit = dbl(a, 5), score = str(a, 6),
+            gpa = str(a, 7).toDoubleOrNull(), makeupScore = str(a, 8),
+            retake = str(a, 9), college = str(a, 10), note = str(a, 11),
+        )
+
+        fun practiceOf(a: JSONArray): PracticeCourse = PracticeCourse(
+            name = str(a, 0), teacher = str(a, 1), credit = str(a, 2),
+            weeks = str(a, 3), time = str(a, 4), place = str(a, 5),
+        )
+
+        val grades = (0 until arr("grades").length()).map { gradeOf(arr("grades").getJSONArray(it)) }
         val practice = (0 until arr("practice").length()).map { i ->
             val a = arr("practice").getJSONArray(i)
             PracticeCourse(
@@ -351,12 +549,23 @@ object EduStore {
                 read = str(a, 7), write = str(a, 8), total = str(a, 9),
             )
         }
+        val history = (0 until arr("history").length()).mapNotNull { i ->
+            val t = arr("history").optJSONObject(i) ?: return@mapNotNull null
+            val inner = t.optJSONArray("grades") ?: JSONArray()
+            TermGrades(
+                year = t.optString("year", ""),
+                term = t.optString("term", ""),
+                grades = (0 until inner.length()).map { gradeOf(inner.getJSONArray(it)) },
+            )
+        }
+        val profileObj = o.optJSONObject("profile")
         return EduSnapshot(
             syncedAt = o.optLong("syncedAt", 0L),
             termLabel = o.optString("termLabel", ""),
             college = o.optString("college", ""),
             profession = o.optString("profession", ""),
             clazz = o.optString("clazz", ""),
+            studentName = o.optString("studentName", ""),
             exams = exams,
             grades = grades,
             practice = practice,
@@ -364,6 +573,17 @@ object EduStore {
             plan = plan,
             retakes = retakes,
             levels = levels,
+            history = history,
+            unscheduled = (0 until arr("unscheduled").length()).map { practiceOf(arr("unscheduled").getJSONArray(it)) },
+            intern = (0 until arr("intern").length()).map { practiceOf(arr("intern").getJSONArray(it)) },
+            profile = StudentProfile(
+                enterDate = profileObj?.optString("enterDate", "").orEmpty(),
+                dorm = profileObj?.optString("dorm", "").orEmpty(),
+                studyYears = profileObj?.optString("studyYears", "").orEmpty(),
+                college = profileObj?.optString("college", "").orEmpty(),
+                profession = profileObj?.optString("profession", "").orEmpty(),
+                clazz = profileObj?.optString("clazz", "").orEmpty(),
+            ),
         )
     }
 }
@@ -371,6 +591,30 @@ object EduStore {
 /** 教务数据的展示格式化（只做字符串，不碰状态） */
 object EduFormat {
     private val WEEK = arrayOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+    /**
+     * 按时段问候（v6.8.2）：学业页顶部标题用。
+     *
+     * 界限按正常作息划：5~8 早上、9~10 上午、11~12 中午、13~17 下午、18~22 晚上，
+     * 23 点到凌晨 4 点算「夜深了」（夜猫子也不该被叫「早上好」）。
+     */
+    fun greeting(hour: Int): String = when (hour) {
+        in 5..8 -> "早上好"
+        in 9..10 -> "上午好"
+        in 11..12 -> "中午好"
+        in 13..17 -> "下午好"
+        in 18..22 -> "晚上好"
+        else -> "夜深了"
+    }
+
+    /**
+     * 「早上好，吕少伟同学」。姓名在登录教务时顺带读到（[EduSnapshot.studentName]），
+     * 没同步过 / 姓名没读到就只说问候，别在名字位置留个空括号。
+     */
+    fun greetingLine(hour: Int, name: String): String {
+        val n = name.trim()
+        return if (n.isEmpty()) greeting(hour) else greeting(hour) + "，" + n + "同学"
+    }
 
     /** 「2026-10-31 23:12 同步」；0 表示从未同步 */
     fun syncTime(ms: Long): String {

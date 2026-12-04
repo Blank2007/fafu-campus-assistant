@@ -467,4 +467,209 @@ class EduLogicTest {
         assertFalse(snap.isEmpty)
         assertEquals("2026-2027 1 · 准考证 1", snap.levels.first().sub)
     }
+
+    // ─────────────────── 历年成绩 / 个人信息 / 课表附表 / 学分进度 (v6.8) ───────────────────
+
+    /** 历年成绩页：同一个 DataGrid1，「学年 / 学期」两列填成不同学期（POST 全部学年/学期的返回） */
+    private val historyPage = """
+        <html><body>
+        <table id="tbXsxx"><tr><td>2026-2027学年第1学期学习成绩</td></tr></table>
+        <table id="DataGrid1" class="datelist">
+        <tr><td>学年</td><td>学期</td><td>课程代码</td><td>课程名称</td><td>课程性质</td><td>课程归属</td><td>学分</td><td>成绩</td><td>补考成绩</td><td>是否重修</td><td>开课学院</td><td>绩点</td><td>备注</td><td>补考备注</td></tr>
+        <tr><td>2025-2026</td><td>2</td><td>A1001</td><td>高等数学A</td><td>必修</td><td>学科基础</td><td>4</td><td>88</td><td></td><td>否</td><td>理学院</td><td>3.5</td><td></td><td></td></tr>
+        <tr><td>2025-2026</td><td>2</td><td>A1002</td><td>大学物理</td><td>必修</td><td>学科基础</td><td>3</td><td>52</td><td>60</td><td>否</td><td>理学院</td><td>0.5</td><td></td><td></td></tr>
+        <tr><td>2026-2027</td><td>1</td><td>A1003</td><td>体育</td><td>必修</td><td>通识</td><td>1</td><td>优秀</td><td></td><td>否</td><td>体育部</td><td></td><td></td><td></td></tr>
+        </table>
+        </body></html>
+    """.trimIndent()
+
+    @Test
+    fun parseHistory_groups_by_year_and_term() {
+        val terms = EduParser.parseHistory(historyPage)
+        assertEquals(2, terms.size)
+        assertEquals("2025-2026 学年 第 2 学期", terms[0].label)
+        assertEquals(2, terms[0].grades.size)
+        // 52 分那门挂了，学分只算通过的：4
+        assertEquals(4.0, terms[0].credits, 1e-9)
+        assertEquals((3.5 * 4 + 0.5 * 3) / 7.0, terms[0].weightedGpa!!, 1e-9)
+        assertEquals("2026-2027 学年 第 1 学期", terms[1].label)
+        assertTrue(EduParser.parseHistory("").isEmpty())
+    }
+
+    @Test
+    fun snapshot_allGrades_dedupes_and_termGroups_prefers_history() {
+        val sheet = EduParser.parseGrades(gradePage, mutableListOf())
+        val snap = EduSnapshot(grades = sheet.items, history = EduParser.parseHistory(historyPage))
+        // 本学期 3 门 + 历年 3 门，其中「体育」两页都有（同一年学期课名）→ 合成一条，共 5 条
+        assertEquals(5, snap.allGrades.size)
+        // 有历年数据时按历年分组（本学期的课本来就在历年结果里）
+        assertEquals(2, snap.termGroups().size)
+        // 无历年数据时用本学期课自己成组
+        assertEquals(1, EduSnapshot(grades = sheet.items).termGroups().size)
+    }
+
+    private val profilePage = """
+        <html><body>
+        <table id="form1">
+        <tr><td>入学日期：2026-09-01</td><td>学制：四年</td></tr>
+        <tr><td>宿舍号：北区3号楼512</td><td>手机号：13800000000</td></tr>
+        <tr><td>籍贯：福建南平</td><td>家庭电话：0599-0000000</td></tr>
+        </table>
+        </body></html>
+    """.trimIndent()
+
+    @Test
+    fun parseProfile_whitelists_three_fields() {
+        val p = EduParser.parseProfile(profilePage)
+        assertEquals("2026-09-01", p.enterDate)
+        assertEquals("北区3号楼512", p.dorm)
+        assertEquals("四年", p.studyYears)
+        assertFalse(p.isEmpty)
+        assertTrue(EduParser.parseProfile("").isEmpty)
+    }
+
+    /** 个人课表页附带的两个小表：Datagrid2（未排课）、DBGridYxkc（实习课） */
+    private val scheduleExtraPage = """
+        <html><body>
+        <table id="Datagrid2" class="datelist">
+        <tr><td>学年</td><td>学期</td><td>课程名称</td><td>教师姓名</td><td>学分</td></tr>
+        <tr><td>2026-2027</td><td>1</td><td>大学生心理健康教育实践</td><td>张三</td><td>1</td></tr>
+        </table>
+        <table id="DBGridYxkc" class="datelist">
+        <tr><td>学年</td><td>学期</td><td>课程名称</td><td>实习时间</td><td>模块代号</td><td>先修模块</td><td>实习编号</td></tr>
+        <tr><td>2026-2027</td><td>1</td><td>认识实习</td><td>第17-18周</td><td>M01</td><td>无</td><td>SX001</td></tr>
+        </table>
+        </body></html>
+    """.trimIndent()
+
+    @Test
+    fun parseScheduleExtra_reads_unscheduled_and_intern() {
+        val extra = EduParser.parseScheduleExtra(scheduleExtraPage)
+        assertEquals(1, extra.unscheduled.size)
+        assertEquals("大学生心理健康教育实践", extra.unscheduled[0].name)
+        assertEquals("张三", extra.unscheduled[0].teacher)
+        assertEquals("1", extra.unscheduled[0].credit)
+        assertEquals("2026-2027 学年 第 1 学期", extra.unscheduled[0].time)
+        assertEquals(1, extra.intern.size)
+        assertEquals("认识实习", extra.intern[0].name)
+        assertEquals("第17-18周", extra.intern[0].weeks)
+        assertTrue(EduParser.parseScheduleExtra("").intern.isEmpty())
+    }
+
+    @Test
+    fun creditProgress_counts_passed_and_lists_remaining_required() {
+        val sheet = EduParser.parseGrades(gradePage, mutableListOf())
+        val plan = listOf(
+            PlanCourse("A1001", "高等数学A", 4.0, "", "考试", "公共必修课", "", 1, "01-16"),
+            PlanCourse("A1002", "大学物理", 3.0, "", "考试", "公共必修课", "", 1, "01-16"),
+            PlanCourse("A1009", "线性代数", 3.0, "", "考试", "公共必修课", "", 2, "01-16"),
+            PlanCourse("B2001", "摄影鉴赏", 2.0, "", "考查", "公共选修课", "", 2, "05-12"),
+        )
+        val p = EduSnapshot(grades = sheet.items, plan = plan).creditProgress()
+        assertEquals(12.0, p.planCredits, 1e-9)
+        // 成绩单三门都通过：4 + 3 + 1
+        assertEquals(8.0, p.earnedCredits, 1e-9)
+        assertEquals(4, p.planCourses)
+        assertEquals(2, p.passedCourses)
+        // 缺口只列必修：线性代数；选修本来就有选择余地，不算缺口
+        assertEquals(listOf("线性代数"), p.remainingRequired.map { it.name })
+        assertTrue(p.failed.isEmpty())
+        assertEquals(1, p.gpaByTerm.size)
+        assertEquals(8.0 / 12.0, p.ratio.toDouble(), 1e-6)
+    }
+
+    @Test
+    fun creditProgress_reports_failed_courses() {
+        val sheet = EduParser.parseGrades(gradePage, mutableListOf())
+        val failed = sheet.items.first().copy(score = "52", gpa = 0.5)
+        val p = EduSnapshot(grades = listOf(failed)).creditProgress()
+        assertEquals(1, p.failed.size)
+        assertEquals(0.0, p.earnedCredits, 1e-9)
+        assertEquals(0f, p.ratio)
+        assertTrue(CreditProgress(0.0, 0.0, 0, 0, emptyList(), emptyList(), emptyList()).isEmpty)
+    }
+
+    // ─────────────────── 学业页模块显示偏好 (v7.0) ───────────────────
+
+    @Test
+    fun modulePrefs_sanitize_drops_unknown_dedupes_and_caps() {
+        // 6=学分进度 1=考试；99 不认识要丢掉，重复只留一个，最多 4 个
+        assertEquals(listOf(6, 1, 2, 3), EduModulePrefs.sanitize(listOf(6, 6, 99, 1, 2, 3, 4)))
+        // 全被划掉时回默认，不能让切换条只剩「更多」
+        assertEquals(EduModulePrefs.DEFAULT, EduModulePrefs.sanitize(listOf(99)))
+        assertEquals(EduModulePrefs.DEFAULT, EduModulePrefs.sanitize(emptyList()))
+        assertEquals(listOf(8), EduModulePrefs.sanitize(listOf(8)))
+    }
+
+    @Test
+    fun eduModuleIds_stayInSyncWithLegacySegments() {
+        // 小部件深链的 pendingSegment 带着旧值进来，前六个 id 不能改
+        assertEquals(0, EduModule.SCHEDULE)
+        assertEquals(1, EduModule.EXAM)
+        assertEquals(2, EduModule.GRADE)
+        assertEquals(3, EduModule.PRACTICE)
+        assertEquals(4, EduModule.ADJUST)
+        assertEquals(5, EduModule.PLAN)
+        assertEquals(9, EduModule.ALL.size)
+        assertEquals(EduModule.ALL.size, EduModule.ALL.map { it.id }.distinct().size)
+    }
+
+    /**
+     * 抓不到页面（被评教拦住 / 网络失败）时，各解析入口必须保持沉默：
+     * 失败原因由同步结果页统一说明，解析器再报一句「结构变了」会把人误导成教务改版。
+     */
+    @Test
+    fun blankPages_areSilent() {
+        val w = mutableListOf<String>()
+        assertEquals(0, EduParser.parseExams("", w).size)
+        assertEquals(0, EduParser.parseRetakes("", w).size)
+        assertEquals(0, EduParser.parseLevels("", w).size)
+        assertEquals(0, EduParser.parsePlan("", w).size)
+        assertEquals(0, EduParser.parseGrades("", w).items.size)
+        val extra = EduParser.parseClassExtra("", w)
+        assertEquals(0, extra.practice.size)
+        assertEquals(0, extra.adjusts.size)
+        assertEquals(emptyList<String>(), w)
+    }
+
+    @Test
+    fun parseAll_withAllPagesBlank_hasNoWarning() {
+        val r = EduParser.parseAll("", "", "", "", "", "")
+        assertEquals(emptyList<String>(), r.warnings)
+        assertTrue(r.snapshot.isEmpty)
+    }
+
+    // ---- v6.8.2 学业页问候 + 姓名存取 ----
+
+    @Test
+    fun greeting_followsHourOfDay() {
+        assertEquals("早上好", EduFormat.greeting(5))
+        assertEquals("早上好", EduFormat.greeting(8))
+        assertEquals("上午好", EduFormat.greeting(9))
+        assertEquals("中午好", EduFormat.greeting(11))
+        assertEquals("中午好", EduFormat.greeting(12))
+        assertEquals("下午好", EduFormat.greeting(13))
+        assertEquals("下午好", EduFormat.greeting(17))
+        assertEquals("晚上好", EduFormat.greeting(18))
+        assertEquals("晚上好", EduFormat.greeting(22))
+        assertEquals("夜深了", EduFormat.greeting(23))
+        assertEquals("夜深了", EduFormat.greeting(4))
+    }
+
+    @Test
+    fun greetingLine_includesNameOnlyWhenPresent() {
+        assertEquals("早上好，张三同学", EduFormat.greetingLine(7, "张三"))
+        assertEquals("早上好，张三同学", EduFormat.greetingLine(7, " 张三 "))
+        assertEquals("早上好", EduFormat.greetingLine(7, ""))
+        assertEquals("早上好", EduFormat.greetingLine(7, "   "))
+    }
+
+    // 注：EduStore 的 encode/decode 走 org.json，本地单测里是 stub（会抛 RuntimeException("Stub!")），
+    // 所以「姓名能存能读」这条只能在真机上验；这里只保留不依赖 JSON 的断言。
+
+    @Test
+    fun studentName_doesNotMakeSnapshotNonEmpty() {
+        // 只有姓名不算有数据，否则首页会以为同步过、不再显示引导文案
+        assertTrue(EduSnapshot(studentName = "张三").isEmpty)
+    }
 }

@@ -37,6 +37,20 @@ object ZfsoftParser {
     fun isErrorPage(html: String): Boolean =
         html.contains("content_no") && html.contains("ERROR")
 
+    /**
+     * 教务的「请先完成教学评价」拦截页（v6.8）。
+     *
+     * 学校开了本学期评教之后，没评教的账号访问 成绩 / 班级课表 / 培养计划 / 等级考试 / 个人信息
+     * 都会被塞回一个 214 字节的脚本页：
+     * `alert('请先在“信息查询”/“学生教学评价”栏中完成评价工作后，才能进入系统。')`。
+     * HTTP 状态 200、页面里也没有 DataGrid —— 如果按「页面结构变了」处理，用户只能看到一句糊话，
+     * 根本猜不到是评教没做，所以必须单独认出来，直接告诉他去评教。
+     *
+     * 和 [isErrorPage] 不是一回事：错误页是教务自己崩了，这一页是教务在管我们要作业。
+     */
+    fun isEvaluationPage(html: String): Boolean =
+        html.length < 4000 && (html.contains("学生教学评价") || html.contains("完成评价工作"))
+
     private const val MAX_PERIOD = 24
 
     /** 周次文本特征：用于判断单元格里哪一行是周次 */
