@@ -47,10 +47,17 @@
 - 关于页重做：最上面是推荐卡片（推荐给身边同学；用苹果的同学可以装学长做的 iOS 版「爱发福」，官网 ifafu.cn），下面依次是版本卡（头像换成本应用图标，GitHub 链接挪到下一行文字）、自动检查更新、隐私政策 / 更新日志、联系、致谢（默认收起，展开有动画）。
 - 隐私政策补第 7 条：姓名只用于问候、只存本机。
 
+**9. Gitee 主通道「直接下载安装」修好了（发布当轮补）**
+- 🐞 双平台发完版当场在模拟器上验证「首选的 Gitee 通道能不能正常更新」，点「直接下载安装」直接报「⛔ 该版本发布方未提供完整校验信息（SHA-256 / Ed25519 签名），已禁用直接安装」——**Gitee 渠道根本装不了**，只能跳浏览器。
+- 根因：v6.7 的文档写得很清楚「Gitee 的资产对象没有 digest，拿不到 sha256，完整性靠 .apk.sig 验签」，但 UI 的准入判断写成了 `c.sha256 == null || c.sigUrl == null` 就禁用——把 sha256 也当成了硬门槛。Gitee 永远不提供 digest，于是主通道上的直接安装等于死路（GitHub 备用通道正常，所以只有国内/首选路径踩到）。
+- 改法：准入判断抽成 `update/UpdateCheck.kt` 里的 `directInstallBlocker(c)`，只把 **Ed25519 签名**当硬门槛；sha256 变成「有就比对、没有就跳过」。下载完成后的提示按有没有 sha256 分档（`已通过 SHA-256 + Ed25519 签名校验` / `已通过 Ed25519 签名校验`）。
+- 关于页那行「是否自动去 GitHub 看有没有新版本」的旧文案改成「去 Gitee / GitHub」。
+
 **三、验证**
-- 单测 180 条 0 失败（EduLogic 39 / ZfsoftParser 24 / UpdateVersion 17 / BusLogic 28 / NextUp 14 / PickupLinks 12 / ScheduleLogic 8 / ScheduleText 8 / MotionSpec 8 / CourseColor 7 / ZfsoftRealPage 6 / CustomExam 5 / Ed25519 4）。
+- 单测 181 条 0 失败（EduLogic 39 / ZfsoftParser 24 / UpdateVersion 17 / BusLogic 28 / NextUp 14 / PickupLinks 12 / ScheduleLogic 8 / ScheduleText 8 / MotionSpec 8 / CourseColor 7 / ZfsoftRealPage 6 / CustomExam 5 / Ed25519 4）。
 - 新增 4 份真实教务页面 fixture 作为回归底本（成绩页 / 个人信息页 / 培养计划 POST 全量 / 班级课表，学号姓名已脱敏）。
 - 模拟器（MuMu，1080×1920）实测：切换条「课表 + 考试 + 更多」、更多列表的数据摘要、学分进度、往年成绩、个人信息、评教拦截红卡、设置页 5 行、关于页全貌与致谢展开、隐私政策第 7 条，全部正常。
+- **Gitee 主通道端到端实测**：宿主机按 App 的规则拉 Gitee 发布列表 → 挑出 v6.7.3 → 匿名下载两个资产（sha256 与本地一致）→ 内置公钥 Ed25519 验签 PASS；模拟器上把版本临时降到 6.7.2，点「检查更新」→ 发现 v6.7.3 → 「直接下载安装」→ 下载完成、验签通过、弹出系统安装器（安装包是 release 签名，模拟器上是 debug 签名所以最后一步装不上，属预期）。
 
 **四、已知限制**
 - 评教没做完时，成绩 / 培养计划 / 班级课表 / 等级考试 / 个人信息这五页教务一律拦成 alert 页，App 侧没有开关能绕过去（服务器按「本学期是否已评教」判断，不是客户端参数）。

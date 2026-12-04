@@ -6,6 +6,7 @@ import com.campusglass.update.ChannelUnavailable
 import com.campusglass.update.RawAsset
 import com.campusglass.update.RawRelease
 import com.campusglass.update.chooseRelease
+import com.campusglass.update.directInstallBlocker
 import com.campusglass.update.compareVersion
 import com.campusglass.update.decideUpdate
 import com.campusglass.update.plainNotes
@@ -304,4 +305,40 @@ class UpdateVersionTest {
             releasePageUrl("6.7", "   "),
         )
     }
+    /**
+     * v6.7.1：Gitee 的资产对象没有 digest 字段，所以 Gitee 出来的 [UpdateCheck] 里 sha256 恒为 null。
+     * 准入判断不能把 sha256 当门槛，否则首选通道上「直接下载安装」永远点不动（模拟器实测报
+     * 「该版本发布方未提供完整校验信息」）。这里锁住：只有签名是硬门槛。
+     */
+    @Test
+    fun directInstall_onlyRequiresSignature() {
+        // Gitee 那种「有 apk + .apk.sig、没有 sha256」的结果：允许直接安装
+        val gitee = decideUpdate(
+            CHANNEL_GITEE,
+            release("v6.7.3", assets = listOf(asset("a.apk"), asset("a.apk.sig"))),
+            "6.7.2",
+        )
+        assertEquals(null, gitee.sha256)
+        assertTrue(gitee.sigUrl != null)
+        assertEquals(null, directInstallBlocker(gitee))
+
+        // GitHub 那种带 digest 的结果：照样允许，而且 sha256 会被带着走
+        val github = decideUpdate(
+            CHANNEL_GITHUB,
+            release("v6.7.3", assets = listOf(asset("a.apk", sha = "abc"), asset("a.apk.sig"))),
+            "6.7.2",
+        )
+        assertEquals("abc", github.sha256)
+        assertEquals(null, directInstallBlocker(github))
+
+        // 没有签名文件（发布方只传了 apk）：禁止直接安装，文案要指路「浏览器下载」
+        val onlyApk = gitee.copy(sigUrl = null)
+        val blocked = directInstallBlocker(onlyApk)
+        assertTrue("got:[" + blocked + "]", blocked != null && blocked!!.contains("Ed25519"))
+        assertTrue("got:[" + blocked + "]", blocked!!.contains("浏览器下载"))
+    }
+
+    // 备注：Gitee 真实 JSON（assets 里没有 digest 字段）没法在这里测 —— parseChannelBody 要走
+    // org.json，而本地单测里的 org.json 是 Android 的桩实现（调用即抛 "not mocked"）。
+    // 这段「Gitee 返回没有 digest」的实际行为靠上面那条 + 模拟器实测（v6.7.1 已验证直接安装可用）。
 }

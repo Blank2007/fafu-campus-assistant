@@ -195,6 +195,22 @@ internal fun decideUpdate(ch: ReleaseChannel, r: RawRelease, current: String): U
     }
 }
 
+/**
+ * 「直接下载安装」的准入检查：返回 null 表示可以下，返回非空就是给用户看的原因。
+ *
+ * 硬门槛只有一条 —— [UpdateCheck.sigUrl] 必须存在（Ed25519 签名，验签用的是内置公钥，
+ * 能证明这个包确实是发布方发的）。SHA-256 **不能当门槛**：Gitee 的资产对象没有 digest 字段，
+ * 拿不到 sha256（见 [CHANNELS] 的注释），而 v6.7 起主通道就是 Gitee —— 旧版把 sha256 也算门槛，
+ * 结果国内用户在首选通道上永远点不动「直接下载安装」，只能跳浏览器（v6.7.1 修）。
+ * sha256 只在「有」的时候用来快速发现下载途中的损坏，真正的信任根还是签名。
+ */
+internal fun directInstallBlocker(c: UpdateCheck): String? {
+    if (c.sigUrl == null) {
+        return "⛔ 这一版没有提供 Ed25519 签名文件（没有签名就无法确认安装包是发布方发的），" +
+            "已禁用直接安装，请用「浏览器下载」"
+    }
+    return null
+}
 /** 带 User-Agent 与一次重试的 GET（两个平台的 API 都强制要 UA；国内网络抖动时重试一次很值） */
 private fun httpGet(url: String): String? {
     var lastError: Exception? = null

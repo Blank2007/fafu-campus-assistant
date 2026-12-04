@@ -88,6 +88,7 @@ import com.campusglass.BuildConfig
 import com.campusglass.update.UpdateCheck
 import com.campusglass.update.UpdatePolicy
 import com.campusglass.update.checkUpdate
+import com.campusglass.update.directInstallBlocker
 import com.campusglass.schedule.PeriodTable
 import com.campusglass.schedule.ScheduleStore
 import com.campusglass.ui.glass.AcrylicCard
@@ -120,7 +121,7 @@ private const val CHANGELOG_SHOWN = 5
 private const val CHANGELOG_URL = "https://github.com/Blank2007/fafu-campus-assistant/blob/main/CHANGELOG.md"
 
 private val changelog = listOf(
-    "v6.7.3 · 2026-12-05" to "学业页模块化 + 三个新模块 + 评教拦截提示 + 关于页重做：① 学业页的切换条已经 6 段，再加「学分进度 / 往年成绩 / 个人信息」就是 9 段、标签必被截断，所以把模块抽成一层：默认只在切换条里放「课表」和「考试」，其余收进最后一格「更多」（每行带一句当前数据，如「成绩 5 条」「已修 20 学分」），右上角「调节」按钮自己勾选常驻（最多 4 个，全不选回到默认）；② 新增学分进度：已修 / 计划学分 + 完成度进度条、「还差的必修课」逐门列出、每学期绩点；③ 新增往年成绩：成绩页按「学年=全部 / 学期=全部」读一次，按学期分组给学分合计与加权绩点；④ 新增个人信息：学院 / 专业 / 行政班 / 入学日期 / 宿舍号 / 学制六项，手机号、家庭住址、父母信息、籍贯、出生日期、证件照一概不读不存；成绩页被评教挡住时，学院这三项改从个人信息页兜底；⑤ 修掉一个误会：学期没做评教时，教务会把成绩 / 班级课表 / 培养计划 / 等级考试 / 个人信息统一换成一个 214 字节的提示页（HTTP 还是 200），App 以前当成「页面结构变了」，现在认出来后在结果页顶部弹红卡，直接告诉你「先去教务完成教学评价」，不再堆五条失败；⑥ 抓取失败的页面不再补一句「可能被重定向到登录页」的糊话，失败原因只说一遍；⑦ 学业页标题改成「早上好，XXX 同学」这种问候（5~8 / 9~10 / 11~12 / 13~17 / 18~22 / 其余 六档），姓名只在同步时从教务首页读、只存本机、只用于问候，每分钟走一次表；⑧ 设置页一级只剩 5 行（外观 / 课表 / 动效 / 桌面小部件 / 关于），关于页重做：最上面是推荐卡片（含 iOS 版「爱发福」ifafu.cn），版本卡头像换成本应用图标，致谢默认收起；⑨ 隐私政策补第 7 条；⑩ 单测 180 条全绿（新增评教页识别、空页沉默、问候、学分与往年成绩归类）。已知限制：评教没做完时那五页教务一律拦着，App 侧绕不过去；补考页仍是教务自己报错；空教室查询还没接。",
+    "v6.7.3 · 2026-12-05" to "学业页模块化 + 三个新模块 + 评教拦截提示 + 关于页重做：① 学业页的切换条已经 6 段，再加「学分进度 / 往年成绩 / 个人信息」就是 9 段、标签必被截断，所以把模块抽成一层：默认只在切换条里放「课表」和「考试」，其余收进最后一格「更多」（每行带一句当前数据，如「成绩 5 条」「已修 20 学分」），右上角「调节」按钮自己勾选常驻（最多 4 个，全不选回到默认）；② 新增学分进度：已修 / 计划学分 + 完成度进度条、「还差的必修课」逐门列出、每学期绩点；③ 新增往年成绩：成绩页按「学年=全部 / 学期=全部」读一次，按学期分组给学分合计与加权绩点；④ 新增个人信息：学院 / 专业 / 行政班 / 入学日期 / 宿舍号 / 学制六项，手机号、家庭住址、父母信息、籍贯、出生日期、证件照一概不读不存；成绩页被评教挡住时，学院这三项改从个人信息页兜底；⑤ 修掉一个误会：学期没做评教时，教务会把成绩 / 班级课表 / 培养计划 / 等级考试 / 个人信息统一换成一个 214 字节的提示页（HTTP 还是 200），App 以前当成「页面结构变了」，现在认出来后在结果页顶部弹红卡，直接告诉你「先去教务完成教学评价」，不再堆五条失败；⑥ 抓取失败的页面不再补一句「可能被重定向到登录页」的糊话，失败原因只说一遍；⑦ 学业页标题改成「早上好，XXX 同学」这种问候（5~8 / 9~10 / 11~12 / 13~17 / 18~22 / 其余 六档），姓名只在同步时从教务首页读、只存本机、只用于问候，每分钟走一次表；⑧ 设置页一级只剩 5 行（外观 / 课表 / 动效 / 桌面小部件 / 关于），关于页重做：最上面是推荐卡片（含 iOS 版「爱发福」ifafu.cn），版本卡头像换成本应用图标，致谢默认收起；⑨ 隐私政策补第 7 条；⑩ 单测 181 条全绿（新增评教页识别、空页沉默、问候、学分与往年成绩归类）；⑪ 发布当轮实测发现 Gitee 主通道的「直接下载安装」被 sha256 门槛挡住（Gitee 资产没有 digest，等于主通道装不了），准入判断改成只卡 Ed25519 签名、sha256 有才校验，模拟器上 Gitee 直接安装已走通。已知限制：评教没做完时那五页教务一律拦着，App 侧绕不过去；补考页仍是教务自己报错；空教室查询还没接。",
     "v6.7 · 2026-12-02" to "检查更新换主通道：① 以前 App 只问 GitHub 拿最新发布，国内经常连不上接口、装包也下不动，结果就是一句「检查失败」；现在按「Gitee 优先、GitHub 备用」的顺序试，Gitee 拿到「安装包 + 签名文件」就用它，拿不到再自动落回 GitHub，失败时把两边的原因一起告诉你（域名解析失败 / 连接超时 / 接口限流 / 还没发布）；② GitHub 通道保留不删 —— v6.6 及更早的装机里检查更新写死了 GitHub 地址，只能靠它拿到更新；③ 「浏览器下载」跟着走：哪个渠道查到的就打开哪家的这一版发布页；④ Gitee 的「最新版」接口会把预发布当最新、资产也不带哈希，所以 Gitee 侧自己挑正式版，完整性照旧靠 .apk.sig 验签，缺签名的发布一律跳过；⑤ 单测 165 条全绿。",
     "v6.6 · 2026-12-01" to "设置页重做 + 桌面小部件 + 自建考试 + 课表字号可调 + 动效修复：① 设置页原来是一整页长列表，主题、动效、课表、小部件、关于全堆在一起，现在拆成子页面，一级列表每项直接显示当前值（如「12 sp · 课名+地点 · 含周末」「速度 标准」）：外观（主题模式、亚克力、液态玻璃、主题色预设 + 自定义取色 + 色系色温）、动效（速度、按压反馈、切页样式、减少动效、一键恢复默认）、课表（字号滑杆、格子显示内容、显示周末）、桌面小部件（两张卡片）、关于；② 课表格子里的字以前写死三档小字号，长课名被裁成「网络课程（在…」，教师地点也常显示不全——现在字号 8~16sp 自己调（默认 10sp），行高按字号派生，格子装不下就按 0.5sp 步进自动缩字（下限 6sp），副行按主字号 0.92 倍、行距 1.22 倍，长课名和地点都能看全；③ 格子内容三档：全部 / 只课名 / 课名 + 地点，另可开关是否显示周末；④ 新增「自建考试」：教务只排期末考试，四六级、计算机等级、教资这类系统里根本不显示，现在考试段顶部可添加（名称/日期/开始/结束/地点/备注），列表、首页最近考试卡、倒计时全部复用同一套渲染与排序，可编辑可删除；关掉「保存学号和密码」也不影响，它存在本机、同步不会冲掉；⑤ 桌面小部件两张：今日课表 2x1（今天第几周、今天有哪些课）、取件身份码 2x1（左半边淘宝、右半边拼多多，各自直达取件码）；⑥「添加到桌面」在部分定制系统/第三方桌面上点了完全没反应——那类桌面明明支持系统接口，调用后却什么都不弹，App 侧感知不到，现在失败时不再只给一闪而过的 Toast，改成弹出手动添加三步（设置页、课表页提示条、取件页提示条三处都改），设置页卡片里也常驻一行「没弹出确认框？按手动添加三步走」；⑦ 取件小部件在个别桌面报「无法加载微件」，根因是中间那条分隔线用了裸 View（RemoteViews 不允许），改成 1dp 的 TextView 画线；竖长格子里自动改成淘宝在上、拼多多在下（新增竖版布局，按桌面给的格子宽高比切换），横格子仍是左淘宝右拼多多；⑧ 学业页点「课表」段以前是硬切、没有过渡（课表段是 if 早退、根本没进过场动画），现在课表常驻、按 180ms 淡入 + 36px 上浮显隐，其余段仍交叉淡入；课表切周以前只叠了透明度、看着像没动效，现在淡入 + 轻微上浮，看得出「换了一张表」，减少动效开启时直接换表；⑨ 课表页与取件页那张占小半屏的小部件提示大卡改成一行（图标 + 一句话 + 添加 + ×），关掉后不再出现，两页各自记；⑩ Manifest 补 queries（淘宝、拼多多及其 scheme）与透明中转 Activity，否则 Android 11+ 查不到这些包、取件直达失效；⑪ 单测 159 条全绿（新增自建考试 5 条、课表排版 8 条）",
     "v6.5 · 2026-12-01" to "「浏览器下载」直达这一版：① 检查更新弹窗里那个按钮以前写死打开 /releases —— 那是所有历史版本的列表页，点开还得自己在一长串里找最新那条；现在按检查到的版本号落到 /releases/tag/vX.Y（说明与两个资产直接在这一页），实在不知道版本（检查失败/限流/已是最新）就退到 /releases/latest，GitHub 自己会跳到最新那一版，同样不是列表页；② 新增 releasePageUrl() 统一拼地址，tag 做白名单净化（只留字母数字 ._‑、最多 32 字符，防注入），与下载地址同级别；③ 单测 143 → 146 条全绿（版本页拼接 6.5/v6.5/5.5.nmyx、空值退 latest、净化后不会拼出列表页）；④ 版号 6.4 → 6.5（v6.4 已撤销，改为同内容重发）",
@@ -378,7 +379,7 @@ internal fun AboutPage(onClose: () -> Unit) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("🔔 启动时自动检查更新", style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    "打开 App 时是否自动去 GitHub 看有没有新版本（只读版本号与更新日志，不上传任何数据）。" +
+                    "打开 App 时是否自动去 Gitee / GitHub 看有没有新版本（只读版本号与更新日志，不上传任何数据）。" +
                         "选「从不」后仍可随时用下面的按钮手动检查。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
@@ -1068,12 +1069,17 @@ fun UpdateDialog(onDismiss: () -> Unit, prefetched: UpdateCheck? = null) {
                                     }
                                     return@Button
                                 }
-                                // B-2：无完整性校验信息（sha256 / Ed25519 签名）时禁用直接安装
-                                if (c.sha256 == null || c.sigUrl == null) {
-                                    dlInfo = "⛔ 该版本发布方未提供完整校验信息（SHA-256 / Ed25519 签名），" +
-                                        "已禁用直接安装，请用「浏览器下载」"
+                                // B-2：没有 Ed25519 签名就不能直接装（信任根 = 内置公钥）。
+                                // v6.7.1：原来这里还要求 sha256 非空，可 Gitee 的资产对象没有 digest 字段，
+                                //          于是首选通道 Gitee 永远点不动「直接下载安装」（模拟器实测报「未提供
+                                //          完整校验信息」）。准入判断已抽到 directInstallBlocker()，sha256 变成
+                                //          「有就校验、没有就跳过」，完整性交给 Ed25519 验签兜底。
+                                directInstallBlocker(c)?.let {
+                                    dlInfo = it
                                     return@Button
                                 }
+                                // 准入检查已保证签名地址非空，这里取出来给下载线程用（字段本身是 nullable）
+                                val sigUrl = c.sigUrl ?: return@Button
                                 downloading = true
                                 dlInfo = "正在下载 v${c.newTag}…"
                                 dlJob = scope.launch {
@@ -1091,16 +1097,18 @@ fun UpdateDialog(onDismiss: () -> Unit, prefetched: UpdateCheck? = null) {
                                                 context.getExternalFilesDir(null), "updates"
                                             ).apply { mkdirs() }
                                             val file = java.io.File(dir, name)
-                                            // U1：sha256 + 包名校验（B-2：无指纹一律拒绝）
-                                            // 说明：c.sha256 已由上方「无校验信息则禁用直接安装」的守卫保证非空，
-                                            //       此处不再重复判空（原 `expect == null ||` 恒为 false，编译器已告警）
+                                            // U1：sha256（有才算）+ 包名校验
+                                            // v6.7.1：c.sha256 可能是 null —— Gitee 渠道没有 digest，
+                                            //          这类情况跳过指纹比对，完整性只靠下面的 Ed25519 验签
                                             val expect = c.sha256
                                             // v6.2：不再每次清空整个目录 —— 同名包留着，断线后重试可以续传。
                                             // （原来一次超时就把 2MB 半成品扔掉、下次从头再来，国内直连 GitHub
                                             //   几乎必然在同一进度再次断掉，用户看到的是"永远下不完"。）
                                             dir.listFiles()?.forEach { if (it.name != name) it.delete() }
                                             // v6.2：本地已是完整的同一个包（上次下载成功、只卡在签名）→ 不重下
-                                            val complete = file.exists() && file.length() > 0 &&
+                                            // 没有 sha256（Gitee）时无法判断本地这份是否完整，
+                                            // 一律重下 3MB 更省心，也比把半截包当完整的强
+                                            val complete = expect != null && file.exists() && file.length() > 0 &&
                                                 sha256Of(file).equals(expect, ignoreCase = true)
                                             if (complete) {
                                                 dlInfo = "安装包已在本地，正在校验…"
@@ -1113,7 +1121,7 @@ fun UpdateDialog(onDismiss: () -> Unit, prefetched: UpdateCheck? = null) {
                                                     }
                                                 }
                                             }
-                                            if (!sha256Of(file).equals(expect, ignoreCase = true)) {
+                                            if (expect != null && !sha256Of(file).equals(expect, ignoreCase = true)) {
                                                 file.delete()
                                                 return@runCatching null to "校验失败：文件指纹不匹配，已删除（可去浏览器下载）"
                                             }
@@ -1121,7 +1129,7 @@ fun UpdateDialog(onDismiss: () -> Unit, prefetched: UpdateCheck? = null) {
                                             // v6.2：签名要单独下一次。下不到 ≠ 验不过 —— 网络失败保留安装包，
                                             //        下次点「直接下载安装」会跳过下载、只补下签名。
                                             dlInfo = "安装包校验通过，正在下载签名…"
-                                            val sigBytes = fetchSigBytes(c.sigUrl)
+                                            val sigBytes = fetchSigBytes(sigUrl)
                                             if (sigBytes == null) {
                                                 return@runCatching null to
                                                     "签名文件没下下来（网络不畅），安装包已保存 —— 再点一次「直接下载安装」只补下签名"
@@ -1158,7 +1166,12 @@ fun UpdateDialog(onDismiss: () -> Unit, prefetched: UpdateCheck? = null) {
                                         dlInfo = err.ifBlank { "下载失败，可点「浏览器下载」试试" }
                                     } else {
                                         prefs.edit().putString("ready_path", apk.absolutePath).apply()   // U5
-                                        dlInfo = "下载完成，已通过 SHA-256 + Ed25519 签名校验 ✅"
+                                        dlInfo = if (c.sha256 != null) {
+                                            "下载完成，已通过 SHA-256 + Ed25519 签名校验 ✅"
+                                        } else {
+                                            // Gitee 渠道没有 SHA-256 指纹，只有签名可验
+                                            "下载完成，已通过 Ed25519 签名校验 ✅"
+                                        }
                                         launchInstall(apk)
                                     }
                                 }
