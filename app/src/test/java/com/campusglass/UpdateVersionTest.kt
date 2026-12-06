@@ -5,6 +5,8 @@ import com.campusglass.update.CHANNEL_GITEE
 import com.campusglass.update.ChannelUnavailable
 import com.campusglass.update.RawAsset
 import com.campusglass.update.RawRelease
+import com.campusglass.update.browserDownloadHint
+import com.campusglass.update.browserDownloadUrl
 import com.campusglass.update.chooseRelease
 import com.campusglass.update.directInstallBlocker
 import com.campusglass.update.compareVersion
@@ -336,6 +338,54 @@ class UpdateVersionTest {
         val blocked = directInstallBlocker(onlyApk)
         assertTrue("got:[" + blocked + "]", blocked != null && blocked!!.contains("Ed25519"))
         assertTrue("got:[" + blocked + "]", blocked!!.contains("浏览器下载"))
+    }
+
+    /**
+     * v6.8：「浏览器下载」给的是安装包直链（点开就下载），不是发布页。
+     * 直链缺失或不安全时退回那一版的发布页 —— 宁多一步，也不给点不开的地址。
+     */
+    @Test
+    fun browserDownload_prefersApkAssetUrl() {
+        val gitee = decideUpdate(
+            CHANNEL_GITEE,
+            release("v6.7.3", assets = listOf(asset("a.apk"), asset("a.apk.sig"))),
+            "6.7.2",
+        )
+        assertEquals("https://e/a.apk", browserDownloadUrl(gitee))
+
+        val page = "https://gitee.com/Void_Blank2007/fafu-campus-assistant/releases/tag/v6.7.3"
+        assertEquals(page, browserDownloadUrl(gitee.copy(downloadUrl = null)))
+        assertEquals(page, browserDownloadUrl(gitee.copy(downloadUrl = "   ")))
+        // 非 https（http 明文 / 数据地址）一律不认
+        assertEquals(page, browserDownloadUrl(gitee.copy(downloadUrl = "http://evil.example.com/a.apk")))
+        assertEquals(page, browserDownloadUrl(gitee.copy(downloadUrl = "javascript:alert(1)")))
+        // 长得离谱的地址同样退回发布页（防止渠道返回被篡改的内容）
+        assertEquals(page, browserDownloadUrl(gitee.copy(downloadUrl = "https://e/" + "a".repeat(400))))
+    }
+
+    /**
+     * v6.8：只有「最终打开的是 Gitee 资产直链」才提示 .apk.zip，GitHub 与退回发布页都不提示。
+     */
+    @Test
+    fun browserDownloadHint_onlyForGiteeAsset() {
+        val gitee = decideUpdate(
+            CHANNEL_GITEE,
+            release("v6.7.3", assets = listOf(asset("a.apk", "https://gitee.com/o/r/releases/download/v6.7.3/a.apk"), asset("a.apk.sig"))),
+            "6.7.2",
+        )
+        val hint = browserDownloadHint(gitee)
+        assertTrue(hint != null && hint.contains(".apk.zip"))
+
+        // GitHub 的资产是正确处理过的 Android 包类型，不需要提醒
+        val github = decideUpdate(
+            CHANNEL_GITHUB,
+            release("v6.7.3", assets = listOf(asset("a.apk", "https://github.com/o/r/releases/download/v6.7.3/a.apk"), asset("a.apk.sig"))),
+            "6.7.2",
+        )
+        assertEquals(null, browserDownloadHint(github))
+
+        // 退回发布页时也不提示（那不是下载链接）
+        assertEquals(null, browserDownloadHint(gitee.copy(downloadUrl = null)))
     }
 
     // 备注：Gitee 真实 JSON（assets 里没有 digest 字段）没法在这里测 —— parseChannelBody 要走

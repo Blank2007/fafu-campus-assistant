@@ -2,6 +2,31 @@
 
 （App 内「关于」页同步展示；版本号以 App 内显示为准）
 
+## v6.7.4（2026-12-06）
+**「浏览器下载」改成安装包直链**
+
+**一、问题**
+- 🐞 检查更新弹窗里「🌐 浏览器下载」打开的是这一版的发布页（`/releases/tag/vX.Y`），用户还得在页面上再点一次资产链接才真正开始下载，多一步；国内打开 Gitee / GitHub 的发布页本身也慢。
+- 🐞 更隐蔽的一层：Gitee 的下载服务器把 `.apk` 标成 `Content-Type: application/zip`（实测，不是我们传错），Chromium 系浏览器见类型与扩展名不符，会在文件名后面补 `.zip`，用户拿到的是 `xxx.apk.zip`，点不开安装 —— 以前走发布页也一样，只是没人注意。
+
+**二、改法**
+
+**1. 「浏览器下载」给安装包直链**（`update/UpdateCheck.kt`）
+- 新增 `browserDownloadUrl(c)`：渠道返回的 `downloadUrl` 就是资产直链（`.../releases/download/<tag>/<file>`），满足「https + 长度 < 300」就原样打开，浏览器点开即下载；直链缺失、非 https、或长得离谱时自动退回 `releasePageUrl()` 的发布页，不会给点不开的地址。
+- 直链跟着 tag 走、资产名固定，所以同名重发后旧链接依然有效（Gitee 侧尤其重要）。
+
+**2. Gitee 的 .apk.zip 提醒**（`update/UpdateCheck.kt` + `ui/settings/SettingsScreen.kt`）
+- 新增 `browserDownloadHint(c)`：只有当最终打开的是 **Gitee 的资产直链**时才返回一句提醒，按钮里用 Toast 弹出（「Gitee 的包会被浏览器存成 .apk.zip，下载完把后缀改回 .apk 就能装。」）。
+- 判据是「打开的是不是 Gitee 直链」而不是「这次更新来自 Gitee 渠道」：GitHub 的资产返回的是正确的 `application/vnd.android.package-archive`，不用提醒；退回发布页时也不用提醒（那不是下载链接）。
+
+**3. 版号**
+- versionCode 102 → 103，versionName 6.7.3 → 6.7.4。
+
+**三、验证**
+- 单测 **183 条 0 失败**（新增 2 条：直链优先 + 各种不安全输入退回发布页；提示语只在 Gitee 直链出现）。
+- 模拟器（MuMu，1080×1920，把 versionName 临时降到 6.7.2 触发更新）实测：点「浏览器下载」→ 浏览器直接弹下载框，文件名就是 `FAFU-Campus-Assistant-v6.7.4.apk`（3.2 MB）；下载完成后拉出来算 sha256，与本地 release 包完全一致；Toast 提醒正常弹出且两行放得下。
+- `:app:assembleRelease` 构建通过；证书 `2ee0d898…cb9` 未变；`check-signing.ps1` 输出「签名一致」。
+
 ## v6.7.3（2026-12-05）
 **学业页模块化 + 学分进度 / 往年成绩 / 个人信息 + 评教拦截提示 + 关于页重做**
 

@@ -211,6 +211,43 @@ internal fun directInstallBlocker(c: UpdateCheck): String? {
     }
     return null
 }
+/**
+ * v6.8：「浏览器下载」直接给安装包直链，不再打开发布页。
+ *
+ * 用户要的是「点了就开始下」—— 发布页还得再点一次资产链接，多一步；国内打开 Gitee / GitHub
+ * 的发布页本身也慢。渠道返回的 [UpdateCheck.downloadUrl] 就是资产直链
+ * （GitHub 形如 `https://github.com/<o>/<r>/releases/download/<tag>/<file>`，Gitee 同构），
+ * 浏览器点开即下载。
+ *
+ * 退路：直链为空或不安全（非 https / 超长 / 被渠道塞了别的东西）时，仍退到
+ * [releasePageUrl] 的发布页 —— 至少用户还能自己点一下。
+ *
+ * 直链跟着 tag 走、资产名固定，所以同名重发后旧链接依然可下（Gitee 侧尤其重要）。
+ */
+internal fun browserDownloadUrl(c: UpdateCheck): String {
+    val direct = c.downloadUrl?.trim()
+    if (direct != null && direct.startsWith("https://") && direct.length < 300) return direct
+    return releasePageUrl(c.newTag, c.webRepo)
+}
+
+/**
+ * 「浏览器下载」需要额外提醒时返回那句话，否则 null。
+ *
+ * 只有 Gitee 需要这句话：它的下载服务器把 .apk 标成 `Content-Type: application/zip`（实测，
+ * 不是我们传错），Chromium 系浏览器看到类型和扩展名不一致就会在文件名后面补 `.zip`，
+ * 用户拿到的就成了 `xxx.apk.zip`，点不开安装 —— 这不是 App 的问题，但不说一句用户会以为下坏了。
+ * GitHub 那边返回的是正确的 `application/vnd.android.package-archive`，存下来就是 .apk，不用提醒。
+ *
+ * 注意判据是「最终打开的是 Gitee 的资产直链」而不是「这次更新来自 Gitee 渠道」：
+ * 直链缺失退回发布页时不需要这句提醒（发布页里点资产也是同样的 MIME，老早就这样）。
+ */
+internal fun browserDownloadHint(c: UpdateCheck): String? {
+    val url = browserDownloadUrl(c)
+    if (!url.contains("gitee.com/") || !url.contains("/releases/download/")) return null
+    // 提示语要短：Android 的 Toast 只给两行，写长了尾巴会被截掉（实测 MuMu 上就是「把后缀…」）
+    return "Gitee 的包会被浏览器存成 .apk.zip，下载完把后缀改回 .apk 就能装。"
+}
+
 /** 带 User-Agent 与一次重试的 GET（两个平台的 API 都强制要 UA；国内网络抖动时重试一次很值） */
 private fun httpGet(url: String): String? {
     var lastError: Exception? = null
