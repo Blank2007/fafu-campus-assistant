@@ -65,13 +65,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.Orientation
@@ -123,6 +121,9 @@ private data class Slot(val weekday: Int, val start: Int, val end: Int)
  *
  * 换周时先把旧表整张滑出、再换数据、新表从另一侧滑回来 —— 不用 AnimatedContent 做横向位移，
  * 那套 transition 是「状态变了才播」，和手指拖出来的位移会在松手瞬间打架。
+ *
+ * v6.7.6：换周全程只有位移，不再叠一层交叉淡入淡出（用户明确要求「平滑移动就行，别淡」）。
+ * 位移本身已经是完整的过渡，再加透明度变更反而像画面糊了一下。
  */
 @Composable
 private fun SwipeWeeks(
@@ -187,8 +188,12 @@ private fun SwipeWeeks(
                                 val out = if (target > week) -width.toFloat() else width.toFloat()
                                 anim.snapTo(w)
                                 dragX = 0f
-                                anim.animateTo(out, tween(settleMs))
+                                // v6.7.6：滑出的时长按「还剩多少路」算 —— 手指已经拖过大半屏时
+                                // 再花满 175ms 走完这几像素会觉得手感被拖慢；至少 80ms，别瞬移。
+                                val remain = kotlin.math.abs(out - w) / width.toFloat()
+                                anim.animateTo(out, tween((settleMs * remain).toInt().coerceIn(80, settleMs)))
                                 onWeekChange(target)
+                                // 新表从另一侧整张滑进来：这一段是全部位移的主体，固定走 settleMs
                                 anim.snapTo(-out)
                                 anim.animateTo(0f, tween(settleMs))
                             }
@@ -370,21 +375,11 @@ fun ScheduleScreen() {
             // v6.9：左右滑动换周（[SwipeWeeks]）。位移由手势/回弹负责，
             // 所以这里只留一层很淡的交叉淡入 —— 再做上浮/下滑会和手指拖出来的位移打架。
             item {
-                val m = motionSpec()
+                // v6.7.6：换周只有位移，没有淡入淡出。滑出/滑入由 [SwipeWeeks] 负责，
+                // 这里不能再用 AnimatedContent 包一层 —— 透明度渐变会和手指拖出来的位移叠在一起。
+                // 点周次芯片切换同理：直接换表，不做转场动画。
                 SwipeWeeks(week = week, maxWeek = maxWeek, onWeekChange = { week = it }) {
-                    // 「减少动效」时直接换表，不做 Crossfade（整张大表交叉淡入对前庭敏感的人不友好）
-                    if (m.reduceMotion) {
-                        Timetable(courses, week) { detailId = it.id }
-                    } else {
-                        AnimatedContent(
-                            targetState = week,
-                            // v6.9：用户拍板换周只要「清淡入」—— 位移交给手势，这里只剩透明度
-                            transitionSpec = { fadeIn(m.fadeThrough) togetherWith fadeOut(m.quick) },
-                            label = "timetableWeek",
-                        ) { w ->
-                            Timetable(courses, w) { detailId = it.id }
-                        }
-                    }
+                    Timetable(courses, week) { detailId = it.id }
                 }
             }
         }
