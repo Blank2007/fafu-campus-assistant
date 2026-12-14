@@ -58,6 +58,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -70,7 +72,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -86,6 +90,7 @@ import com.campusglass.ui.theme.ThemePrefs
 import com.campusglass.ui.glass.AcrylicCard
 import com.campusglass.ui.widgets.WidgetPromoBar
 import com.campusglass.widget.WidgetPin
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 // ======================= 常量 =======================
@@ -119,37 +124,38 @@ private data class Slot(val weekday: Int, val start: Int, val end: Int)
  * 跟手指走：拖动时整张表跟着位移。到头（第 1 周继续往右 / 最后一周继续往左）按 0.25 阻尼
  * 再走一点，让手指摸得到边界而不是突然冻住；松手后位移超过 64dp 或甩得够快（600dp/s）才真换周。
  *
- * 换周时先把旧表整张滑出、再换数据、新表从另一侧滑回来 —— 不用 AnimatedContent 做横向位移，
- * 那套 transition 是「状态变了才播」，和手指拖出来的位移会在松手瞬间打架。
- *
- * v6.7.6：换周全程只有位移，不再叠一层交叉淡入淡出（用户明确要求「平滑移动就行，别淡」）。
- * 位移本身已经是完整的过渡，再加透明度变更反而像画面糊了一下。
+ * v6.7.7：改成「相邻周同时在场的传送带」，修掉换周中间空一页。
+ * 旧做法是先把旧表整张滑出屏幕、再换数据、再把新表从另一侧滑进来 —— 两段动画之间有
+ * 一瞬间屏幕上既没有旧表也没有新表（旧表已经出界、新表还没进来），看起来就是「空一页」。
+ * 现在把上一周 / 本周 / 下一周三张表按 -w / 0 / +w 排好、一起平移：
+ * 旧表往左走的同时新表已经从右边顶进来，任何一帧都有内容，画面连续。
+ * 落位时用 Snapshot.withMutableSnapshot 把「换周」和「位移归零」一次写完，
+ * 避免先归零再换周时闪回旧表一帧。
  */
 @Composable
 private fun SwipeWeeks(
     week: Int,
     maxWeek: Int,
     onWeekChange: (Int) -> Unit,
-    content: @Composable () -> Unit,
+    content: @Composable (Int) -> Unit,
 ) {
     val m = motionSpec()
-    val anim = remember { Animatable(0f) }
-    // 拖动位移只用普通状态存：拖动事件一帧可能来好几次，走 Animatable.snapTo（suspend）
-    // 会有一帧的延迟、几帧下来手指和表就对不齐了。Animatable 只负责松手后的回弹/滑出。
-    var dragX by remember { mutableFloatStateOf(0f) }
+    // 位移用普通状态存：拖动事件一帧可能来好几次，走 Animatable 会有一帧延迟、手指和表对不齐。
+    // 松手后手动跑 animate() 把值写回同一个状态，拖动与回弹共用一套渲染，切换时不会跳。
+    var offset by remember { mutableFloatStateOf(0f) }
     var width by remember { mutableIntStateOf(0) }
-    var settling by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val changeThreshold = with(density) { 64.dp.toPx() }
     val flingThreshold = with(density) { 600.dp.toPx() }
     val settleMs = m.quick.durationMillis.coerceAtMost(180)
 
     val dragState = rememberDraggableState { delta ->
-        if (settling || width == 0) return@rememberDraggableState
+        if (busy || width == 0) return@rememberDraggableState
         val atEdge = (week == 1 && delta > 0f) || (week == maxWeek && delta < 0f)
         val step = if (atEdge) delta * 0.25f else delta
-        // 最多拖过半屏：拖太远回弹会显得很粘手
-        dragX = (dragX + step).coerceIn(-width * 0.5f, width * 0.5f)
+        offset = (offset + step).coerceIn(-width.toFloat(), width.toFloat())
     }
 
     Box(
@@ -161,50 +167,65 @@ private fun SwipeWeeks(
                 state = dragState,
                 orientation = Orientation.Horizontal,
                 onDragStopped = { velocity ->
-                    val w = dragX
-                    val goNext = week < maxWeek && (w < -changeThreshold || velocity < -flingThreshold)
-                    val goPrev = week > 1 && (w > changeThreshold || velocity > flingThreshold)
+                    if (width == 0) return@draggable
+                    val from = offset
+                    val goNext = week < maxWeek && (from < -changeThreshold || velocity < -flingThreshold)
+                    val goPrev = week > 1 && (from > changeThreshold || velocity > flingThreshold)
                     val target = when {
                         goNext -> week + 1
                         goPrev -> week - 1
                         else -> week
                     }
-                    settling = true
-                    try {
-                        when {
-                            // 没到换周的门槛：原地退回
-                            target == week -> {
-                                anim.snapTo(w)
-                                dragX = 0f
-                                anim.animateTo(0f, m.fluid)
+                    val dest = when {
+                        goNext -> -width.toFloat()
+                        goPrev -> width.toFloat()
+                        else -> 0f
+                    }
+                    busy = true
+                    scope.launch {
+                        try {
+                            when {
+                                // 「减少动效」：不整张平移，直接换（换周本身是功能，不是装饰）
+                                m.reduceMotion -> {
+                                    Snapshot.withMutableSnapshot {
+                                        offset = 0f
+                                        if (target != week) onWeekChange(target)
+                                    }
+                                }
+                                else -> {
+                                    // 时长按「还剩多少路」算：手指已经拖过大半屏时不该再等满一拍
+                                    val remain = kotlin.math.abs(dest - from) / width.toFloat()
+                                    val spec: AnimationSpec<Float> =
+                                        tween((settleMs * remain).toInt().coerceIn(80, settleMs))
+                                    animate(from, dest, animationSpec = spec) { v, _ ->
+                                        offset = v
+                                    }
+                                    if (target != week) {
+                                        // 换周 + 归零必须同一帧落：分开写会先闪回旧表一帧
+                                        Snapshot.withMutableSnapshot {
+                                            onWeekChange(target)
+                                            offset = 0f
+                                        }
+                                    }
+                                }
                             }
-                            // 「减少动效」：不整张滑出，直接换（换周本身是功能，不是装饰）
-                            m.reduceMotion -> {
-                                dragX = 0f
-                                anim.snapTo(0f)
-                                onWeekChange(target)
-                            }
-                            else -> {
-                                val out = if (target > week) -width.toFloat() else width.toFloat()
-                                anim.snapTo(w)
-                                dragX = 0f
-                                // v6.7.6：滑出的时长按「还剩多少路」算 —— 手指已经拖过大半屏时
-                                // 再花满 175ms 走完这几像素会觉得手感被拖慢；至少 80ms，别瞬移。
-                                val remain = kotlin.math.abs(out - w) / width.toFloat()
-                                anim.animateTo(out, tween((settleMs * remain).toInt().coerceIn(80, settleMs)))
-                                onWeekChange(target)
-                                // 新表从另一侧整张滑进来：这一段是全部位移的主体，固定走 settleMs
-                                anim.snapTo(-out)
-                                anim.animateTo(0f, tween(settleMs))
-                            }
+                        } finally {
+                            busy = false
                         }
-                    } finally {
-                        settling = false
                     }
                 },
-            )
-            .graphicsLayer { translationX = if (settling) anim.value else dragX },
-    ) { content() }
+            ),
+    ) {
+        val w = width.toFloat()
+        // 相邻周先画（在下面），本周最后画（在最上层），拖动时只露出边缘，不会互相盖住。
+        if (week > 1) {
+            Box(Modifier.graphicsLayer { translationX = offset - w }) { content(week - 1) }
+        }
+        if (week < maxWeek) {
+            Box(Modifier.graphicsLayer { translationX = offset + w }) { content(week + 1) }
+        }
+        Box(Modifier.graphicsLayer { translationX = offset }) { content(week) }
+    }
 }
 
 // ======================= 主界面 =======================
@@ -378,8 +399,8 @@ fun ScheduleScreen() {
                 // v6.7.6：换周只有位移，没有淡入淡出。滑出/滑入由 [SwipeWeeks] 负责，
                 // 这里不能再用 AnimatedContent 包一层 —— 透明度渐变会和手指拖出来的位移叠在一起。
                 // 点周次芯片切换同理：直接换表，不做转场动画。
-                SwipeWeeks(week = week, maxWeek = maxWeek, onWeekChange = { week = it }) {
-                    Timetable(courses, week) { detailId = it.id }
+                SwipeWeeks(week = week, maxWeek = maxWeek, onWeekChange = { week = it }) { w ->
+                    Timetable(courses, w) { detailId = it.id }
                 }
             }
         }
