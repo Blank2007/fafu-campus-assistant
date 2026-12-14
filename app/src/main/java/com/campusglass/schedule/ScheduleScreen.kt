@@ -51,6 +51,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,10 +71,16 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.campusglass.ui.motion.motionSpec
 import androidx.compose.ui.unit.sp
@@ -108,10 +115,98 @@ private fun rowHeightDp(): Int = ScheduleText.rowHeightDp(ThemePrefs.scheduleFon
 
 private data class Slot(val weekday: Int, val start: Int, val end: Int)
 
+/**
+ * v6.9：课表左右滑动换周。
+ *
+ * 跟手指走：拖动时整张表跟着位移。到头（第 1 周继续往右 / 最后一周继续往左）按 0.25 阻尼
+ * 再走一点，让手指摸得到边界而不是突然冻住；松手后位移超过 64dp 或甩得够快（600dp/s）才真换周。
+ *
+ * 换周时先把旧表整张滑出、再换数据、新表从另一侧滑回来 —— 不用 AnimatedContent 做横向位移，
+ * 那套 transition 是「状态变了才播」，和手指拖出来的位移会在松手瞬间打架。
+ */
+@Composable
+private fun SwipeWeeks(
+    week: Int,
+    maxWeek: Int,
+    onWeekChange: (Int) -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val m = motionSpec()
+    val anim = remember { Animatable(0f) }
+    // 拖动位移只用普通状态存：拖动事件一帧可能来好几次，走 Animatable.snapTo（suspend）
+    // 会有一帧的延迟、几帧下来手指和表就对不齐了。Animatable 只负责松手后的回弹/滑出。
+    var dragX by remember { mutableFloatStateOf(0f) }
+    var width by remember { mutableIntStateOf(0) }
+    var settling by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val changeThreshold = with(density) { 64.dp.toPx() }
+    val flingThreshold = with(density) { 600.dp.toPx() }
+    val settleMs = m.quick.durationMillis.coerceAtMost(180)
+
+    val dragState = rememberDraggableState { delta ->
+        if (settling || width == 0) return@rememberDraggableState
+        val atEdge = (week == 1 && delta > 0f) || (week == maxWeek && delta < 0f)
+        val step = if (atEdge) delta * 0.25f else delta
+        // 最多拖过半屏：拖太远回弹会显得很粘手
+        dragX = (dragX + step).coerceIn(-width * 0.5f, width * 0.5f)
+    }
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clipToBounds()
+            .onSizeChanged { width = it.width }
+            .draggable(
+                state = dragState,
+                orientation = Orientation.Horizontal,
+                onDragStopped = { velocity ->
+                    val w = dragX
+                    val goNext = week < maxWeek && (w < -changeThreshold || velocity < -flingThreshold)
+                    val goPrev = week > 1 && (w > changeThreshold || velocity > flingThreshold)
+                    val target = when {
+                        goNext -> week + 1
+                        goPrev -> week - 1
+                        else -> week
+                    }
+                    settling = true
+                    try {
+                        when {
+                            // 没到换周的门槛：原地退回
+                            target == week -> {
+                                anim.snapTo(w)
+                                dragX = 0f
+                                anim.animateTo(0f, m.fluid)
+                            }
+                            // 「减少动效」：不整张滑出，直接换（换周本身是功能，不是装饰）
+                            m.reduceMotion -> {
+                                dragX = 0f
+                                anim.snapTo(0f)
+                                onWeekChange(target)
+                            }
+                            else -> {
+                                val out = if (target > week) -width.toFloat() else width.toFloat()
+                                anim.snapTo(w)
+                                dragX = 0f
+                                anim.animateTo(out, tween(settleMs))
+                                onWeekChange(target)
+                                anim.snapTo(-out)
+                                anim.animateTo(0f, tween(settleMs))
+                            }
+                        }
+                    } finally {
+                        settling = false
+                    }
+                },
+            )
+            .graphicsLayer { translationX = if (settling) anim.value else dragX },
+    ) { content() }
+}
+
 // ======================= 主界面 =======================
 
 /** 课表 v4：跨节占格 · 冲突分栏 · 可编辑（审查 S1-S24 全量修复）。
- * v5.9.4：分享码与教务导入入口撤掉 —— 教务同步会连课表一起写进来；只剩「从备份恢复」这条回滚路。 */
+ * v5.9.4：分享码与教务导入入口撤掉 —— 教务同步会连课表一起写进来。
+ * v6.9（发布为 v6.7.5）：课表页那条「从备份恢复」条幅也撤了，备份/恢复统一在「同步教务数据」页右上角。 */
 @Composable
 fun ScheduleScreen() {
     val context = LocalContext.current
@@ -126,12 +221,17 @@ fun ScheduleScreen() {
     var detailId by rememberSaveable { mutableStateOf("") }        // S17：存 id 不存对象
     var editId by rememberSaveable { mutableStateOf("") }
     var pendingDeleteAllId by rememberSaveable { mutableStateOf("") }
-    var confirmRestore by rememberSaveable { mutableStateOf(false) }   // V4-1
     val detail = courses.firstOrNull { it.id == detailId }
     val editTarget = courses.firstOrNull { it.id == editId }
     val pendingDeleteAll = courses.firstOrNull { it.id == pendingDeleteAllId }
 
     fun reload() { courses = ScheduleStore.loadCourses(context) }
+
+    // v6.9：左右滑动换周与周次芯片共用同一份周数推导
+    // V4-12：按学期推导（未来无课周也可点，能看到假期横幅）
+    val currentWeek = ScheduleStore.currentWeek(context)
+    val maxWeek = maxOf(week, currentWeek + 8, courses.flatMap { it.weeks }.maxOrNull() ?: 1, 20)
+        .coerceAtMost(ScheduleStore.MAX_WEEK)
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -209,21 +309,6 @@ fun ScheduleScreen() {
             }
 
             item {
-                // v5.9.4：分享码与教务导入入口都撤了 —— 教务同步（学业页 → 同步）会连课表一起写进来，
-                // 手动倒分享码不再有使用场景。备份恢复保留：替换课表前会自动备份，这是唯一的回滚口。
-                // V4-1：备份可恢复（不再只写不读）
-                val backup = ScheduleStore.backupInfo(context)
-                if (backup != null) {
-                    OutlinedButton(
-                        onClick = { confirmRestore = true },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("♻️ 从备份恢复课表（${backup.first} · ${backup.second} 条）")
-                    }
-                }
-            }
-
-            item {
                 Text(
                     "第${week}周" +
                         if (week == ScheduleStore.currentWeek(context)) "（当前周）" else "（当前为第${ScheduleStore.currentWeek(context)}周）" +
@@ -257,11 +342,7 @@ fun ScheduleScreen() {
 
             // ---- 周次芯片（选中周精确居中；当前周标注；S19 范围动态） ----
             item {
-                val curWeek = ScheduleStore.currentWeek(context)
-                val maxCourseWeek = courses.flatMap { it.weeks }.maxOrNull() ?: 1
-                // V4-12：按学期推导（未来无课周也可点，能看到假期横幅）
-                val maxWeek = maxOf(week, curWeek + 8, maxCourseWeek, 20)
-                    .coerceAtMost(ScheduleStore.MAX_WEEK)
+                val curWeek = currentWeek
                 val chipState = rememberLazyListState()
                 // V4-6：选中周【居中】（不是顶到最左/最右）
                 LaunchedEffect(week, maxWeek) {
@@ -286,34 +367,23 @@ fun ScheduleScreen() {
             }
 
             item { HolidayBanner(week) }
-            // 切周时整张课表瞬间换掉会很"硬"：用 Crossfade 让旧周淡出、新周淡入，
-            // 过渡时间和 Tab 切换同一档（Motion.fadeThrough），全应用手感一致。
+            // v6.9：左右滑动换周（[SwipeWeeks]）。位移由手势/回弹负责，
+            // 所以这里只留一层很淡的交叉淡入 —— 再做上浮/下滑会和手指拖出来的位移打架。
             item {
                 val m = motionSpec()
-                // 「减少动效」时直接换表，不做 Crossfade（整张大表交叉淡入对前庭敏感的人不友好）
-                if (m.reduceMotion) {
-                    Timetable(courses, week) { detailId = it.id }
-                } else {
-                    // v6.6.2：原来是纯 Crossfade（只有透明度），两张网格版式一模一样、
-                    // 只叠透明度几乎看不出来，用户反馈「课表动效像失效了」。
-                    // 现在换成 淡入 + 轻微上浮（新表从下方 1/28 高度处升到位）+ 旧表快速淡出，
-                    // 位移幅度刻意做小（几 dp），只是让眼睛看得出「换了一张表」，不做整页滑动。
-                    AnimatedContent(
-                        targetState = week,
-                        transitionSpec = {
-                            // 位移用 IntOffset 的 tween（slideX 不接受 Float 的弹簧令牌，时长跟动效设置走）
-                            val slideMs = m.quick.durationMillis
-                            (
-                                fadeIn(m.fadeThrough) +
-                                    slideInVertically(animationSpec = tween(slideMs)) { h -> h / 28 }
-                                ) togetherWith (
-                                fadeOut(m.quick) +
-                                    slideOutVertically(animationSpec = tween(slideMs / 2)) { h -> -h / 40 }
-                                )
-                        },
-                        label = "timetableWeek",
-                    ) { w ->
-                        Timetable(courses, w) { detailId = it.id }
+                SwipeWeeks(week = week, maxWeek = maxWeek, onWeekChange = { week = it }) {
+                    // 「减少动效」时直接换表，不做 Crossfade（整张大表交叉淡入对前庭敏感的人不友好）
+                    if (m.reduceMotion) {
+                        Timetable(courses, week) { detailId = it.id }
+                    } else {
+                        AnimatedContent(
+                            targetState = week,
+                            // v6.9：用户拍板换周只要「清淡入」—— 位移交给手势，这里只剩透明度
+                            transitionSpec = { fadeIn(m.fadeThrough) togetherWith fadeOut(m.quick) },
+                            label = "timetableWeek",
+                        ) { w ->
+                            Timetable(courses, w) { detailId = it.id }
+                        }
                     }
                 }
             }
@@ -424,35 +494,6 @@ fun ScheduleScreen() {
                 }) { Text("确定删除") }
             },
             dismissButton = { TextButton(onClick = { pendingDeleteAllId = "" }) { Text("取消") } },
-        )
-    }
-
-    // V4-1：从备份恢复确认
-    if (confirmRestore) {
-        AlertDialog(
-            onDismissRequest = { confirmRestore = false },
-            title = { Text("从备份恢复课表？") },
-            text = {
-                Text(
-                    "将用备份替换当前 ${courses.size} 条课表（当前课表会再存一份备份）。确定吗？",
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmRestore = false
-                    val n = ScheduleStore.restoreBackup(context)
-                    if (n < 0) {
-                        Toast.makeText(context, "没有可用的备份", Toast.LENGTH_SHORT).show()
-                    } else {
-                        Toast.makeText(context, "已恢复备份（$n 条）", Toast.LENGTH_SHORT).show()
-                    }
-                    reload()
-                }) { Text("确定恢复") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmRestore = false }) { Text("取消") }
-            },
         )
     }
 
@@ -986,4 +1027,3 @@ private fun AddCourseDialog(
         },
     )
 }
-

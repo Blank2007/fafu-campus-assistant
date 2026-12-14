@@ -121,6 +121,7 @@ private const val CHANGELOG_SHOWN = 5
 private const val CHANGELOG_URL = "https://github.com/Blank2007/fafu-campus-assistant/blob/main/CHANGELOG.md"
 
 private val changelog = listOf(
+    "v6.7.5 · 2026-12-14" to "考试备注 + 课表备份搬家 + 左右滑动换周 + 校历可展开 + 更新来源与下载地址自选：① 考试可以加备注——教务排的考试和自建考试都能点开详情、里面新增备注栏，四六级准考证号、考场提醒这类「教务不排但自己要知道」的信息随手记，考试列表卡片和首页「最近考试」都会显示，重启不丢（只存本机，不写进任何联网请求）；② 课表备份搬到同步页——以前「从备份恢复」条幅挂在课表页，现在撤了，改在同步页右上角「备份」：打开就看得到当前课表多少个时段、上次备份是什么时候（手动备份 / 数据损坏备份）、多少时段，一键备份当前课表、一键从备份恢复；同步不再自动覆盖前备份（回滚靠你自己认可的那份备份），所以本机课表非空而从来没备份过时，点「同步」会先问一句「先备份课表再同步？」，可先备份 / 取消 / 直接同步；从没备份过时「从备份恢复」是灰的；③ 课表左右滑动换周——手指在课表上左滑下一周、右滑上一周，带阻尼与阈值（滑不够会弹回原位），点周次芯片、点课程编辑照旧；④ 首页校历卡可展开——以前只显示最近三条，现在默认折叠成「进行中 + 最近三条未开始」，点「展开全部」看整学期，已经过去的条目降透明度并标「已结束」，再点「收起」；⑤ 检查更新写明下载来源——弹窗里标出「📡 下载来源：Gitee 主通道 / GitHub 备用通道」，一眼知道这次是问哪家拿到的信息；⑥ 「浏览器下载」地址自己选——不再替你决定，点开后列出「Gitee（主通道）」和「GitHub（备用地址）」两个安装包直链，哪家打得开点哪家；⑦ 返回键不再直接退出——学业页从「更多」点进某个模块后按返回，回到「更多」列表而不是退出 App，二级页左上角也补了看得见的返回箭头；⑧ 单测 198 条全绿。",
     "v6.7.4 · 2026-12-06" to "「浏览器下载」直接下安装包：① 检查更新弹窗里那个按钮以前打开的是这一版的发布页，还得自己再点一次资产链接；现在直接给安装包直链，点了就开始下载（Gitee / GitHub 各用各的地址）；② 直链缺失或不安全（非 https、长得离谱）时自动退回发布页，不会给个点不开的地址；③ Gitee 的下载服务器把 .apk 标成了 zip 类型，Chromium 系浏览器会存成 .apk.zip —— 这时弹一句提醒「下载完把后缀改回 .apk 就能装」，GitHub 通道不会弹；④ 单测 183 条全绿。",
     "v6.7.3 · 2026-12-05" to "学业页模块化 + 三个新模块 + 评教拦截提示 + 关于页重做：① 学业页的切换条已经 6 段，再加「学分进度 / 往年成绩 / 个人信息」就是 9 段、标签必被截断，所以把模块抽成一层：默认只在切换条里放「课表」和「考试」，其余收进最后一格「更多」（每行带一句当前数据，如「成绩 5 条」「已修 20 学分」），右上角「调节」按钮自己勾选常驻（最多 4 个，全不选回到默认）；② 新增学分进度：已修 / 计划学分 + 完成度进度条、「还差的必修课」逐门列出、每学期绩点；③ 新增往年成绩：成绩页按「学年=全部 / 学期=全部」读一次，按学期分组给学分合计与加权绩点；④ 新增个人信息：学院 / 专业 / 行政班 / 入学日期 / 宿舍号 / 学制六项，手机号、家庭住址、父母信息、籍贯、出生日期、证件照一概不读不存；成绩页被评教挡住时，学院这三项改从个人信息页兜底；⑤ 修掉一个误会：学期没做评教时，教务会把成绩 / 班级课表 / 培养计划 / 等级考试 / 个人信息统一换成一个 214 字节的提示页（HTTP 还是 200），App 以前当成「页面结构变了」，现在认出来后在结果页顶部弹红卡，直接告诉你「先去教务完成教学评价」，不再堆五条失败；⑥ 抓取失败的页面不再补一句「可能被重定向到登录页」的糊话，失败原因只说一遍；⑦ 学业页标题改成「早上好，XXX 同学」这种问候（5~8 / 9~10 / 11~12 / 13~17 / 18~22 / 其余 六档），姓名只在同步时从教务首页读、只存本机、只用于问候，每分钟走一次表；⑧ 设置页一级只剩 5 行（外观 / 课表 / 动效 / 桌面小部件 / 关于），关于页重做：最上面是推荐卡片（含 iOS 版「爱发福」ifafu.cn），版本卡头像换成本应用图标，致谢默认收起；⑨ 隐私政策补第 7 条；⑩ 单测 181 条全绿（新增评教页识别、空页沉默、问候、学分与往年成绩归类）；⑪ 发布当轮实测发现 Gitee 主通道的「直接下载安装」被 sha256 门槛挡住（Gitee 资产没有 digest，等于主通道装不了），准入判断改成只卡 Ed25519 签名、sha256 有才校验，模拟器上 Gitee 直接安装已走通。已知限制：评教没做完时那五页教务一律拦着，App 侧绕不过去；补考页仍是教务自己报错；空教室查询还没接。",
     "v6.7 · 2026-12-02" to "检查更新换主通道：① 以前 App 只问 GitHub 拿最新发布，国内经常连不上接口、装包也下不动，结果就是一句「检查失败」；现在按「Gitee 优先、GitHub 备用」的顺序试，Gitee 拿到「安装包 + 签名文件」就用它，拿不到再自动落回 GitHub，失败时把两边的原因一起告诉你（域名解析失败 / 连接超时 / 接口限流 / 还没发布）；② GitHub 通道保留不删 —— v6.6 及更早的装机里检查更新写死了 GitHub 地址，只能靠它拿到更新；③ 「浏览器下载」跟着走：哪个渠道查到的就打开哪家的这一版发布页；④ Gitee 的「最新版」接口会把预发布当最新、资产也不带哈希，所以 Gitee 侧自己挑正式版，完整性照旧靠 .apk.sig 验签，缺签名的发布一律跳过；⑤ 单测 165 条全绿。",
@@ -949,6 +950,7 @@ fun UpdateDialog(onDismiss: () -> Unit, prefetched: UpdateCheck? = null) {
     var downloading by remember { mutableStateOf(false) }
     var dlJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var showAllLog by remember { mutableStateOf(false) }      // 📋 全部更新日志二级页面
+    var showDlChoice by remember { mutableStateOf(false) }    // v6.7.5：浏览器下载地址二选一
     val prefs = remember { context.getSharedPreferences("update", android.content.Context.MODE_PRIVATE) }
 
     // U6：打开弹窗即清理历史残包（保留正在安装的）
@@ -1011,6 +1013,14 @@ fun UpdateDialog(onDismiss: () -> Unit, prefetched: UpdateCheck? = null) {
                     }
                 } else {
                     Text(info ?: "", style = MaterialTheme.typography.bodySmall)
+                    // v6.7.5：写明这次更新的下载来源（用户要求）—— Gitee 主通道 / GitHub 备用通道
+                    com.campusglass.update.updateSourceLabel(check?.channel)?.let { src ->
+                        Text(
+                            "📡 下载来源：" + src,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
                     if (dlInfo.isNotBlank()) {
                         Text(dlInfo, style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary)
@@ -1181,23 +1191,9 @@ fun UpdateDialog(onDismiss: () -> Unit, prefetched: UpdateCheck? = null) {
                         ) { Text("⬇️ 直接下载安装") }
                         OutlinedButton(
                             onClick = {
-                                runCatching {
-                                    // v6.8：直接给安装包直链，浏览器点开就开始下载，不再先落发布页。
-                                    // 直链缺失或不安全（非 https / 超长）时 browserDownloadUrl 自己退回
-                                    // 那一版的发布页（v6.5/v6.7 的老行为），不会给一个点不开的地址。
-                                    // v6.7：哪家渠道查到的就用哪家的地址（Gitee 国内打开快）。
-                                    context.startActivity(
-                                        Intent(
-                                            Intent.ACTION_VIEW,
-                                            Uri.parse(com.campusglass.update.browserDownloadUrl(c)),
-                                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    )
-                                    // Gitee 的 .apk 被服务器标成 zip，浏览器会存成 .apk.zip —— 提一句，
-                                    // 否则用户下完点不开安装会以为是包坏了。
-                                    com.campusglass.update.browserDownloadHint(c)?.let {
-                                        Toast.makeText(context, it, Toast.LENGTH_LONG).show()
-                                    }
-                                }
+                                // v6.7.5：不再替用户决定下载地址 —— 先弹选择框，
+                                // 里面列 Gitee（主通道）与 GitHub（备用地址）两个直链。
+                                showDlChoice = true
                             },
                         ) { Text("🌐 浏览器下载") }
                     }
@@ -1224,6 +1220,44 @@ fun UpdateDialog(onDismiss: () -> Unit, prefetched: UpdateCheck? = null) {
 
     // 二级页面：叠在检查更新弹窗之上（后声明 → 后加入窗口 → 显示在上层），
     // 关掉后仍回到弹窗，不会丢失刚才的检查结果
+    // v6.7.5：浏览器下载地址二选一（叠在检查更新弹窗之上，关掉后仍回到弹窗）
+    if (showDlChoice && check?.newTag != null) {
+        val choices = com.campusglass.update.browserDownloadChoices(check!!)
+        AlertDialog(
+            onDismissRequest = { showDlChoice = false },
+            title = { Text("🌐 选择下载地址") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Gitee 国内打开快；Gitee 打不开时用 GitHub 备用地址。",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    choices.forEach { ch ->
+                        OutlinedButton(
+                            onClick = {
+                                showDlChoice = false
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(ch.url))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                    // Gitee 的 .apk 被服务器标成 zip，浏览器会存成 .apk.zip —— 提一句
+                                    com.campusglass.update.browserDownloadHintFor(ch.url)?.let {
+                                        Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(ch.label) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDlChoice = false }) { Text("取消") }
+            },
+        )
+    }
+
     if (showAllLog) ChangelogPage(onClose = { showAllLog = false })
 }
 

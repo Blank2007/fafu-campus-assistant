@@ -3,6 +3,7 @@ package com.campusglass.ui.home
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import com.campusglass.ui.motion.bottomBarPadding
@@ -46,6 +47,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -55,7 +57,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.campusglass.ui.glass.AcrylicCard
+import com.campusglass.ui.motion.motionSpec
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 /**
  * 农大常用网站（已核实可访问）。
@@ -272,7 +276,9 @@ fun HomeScreen(onGoto: (String) -> Unit) {
                         weekOf = { d -> com.campusglass.schedule.ScheduleStore.weekOf(context, d) },
                     )
                 }
-                val nextExam = remember(clockTick, eduVer, customVer) {
+                // 考试备注单独存一张表，改完也要让这条重新算（ExamFeed 会回填备注）
+                val noteVer = com.campusglass.edu.ExamNoteStore.version.intValue
+                val nextExam = remember(clockTick, eduVer, customVer, noteVer) {
                     com.campusglass.edu.ExamFeed.upcoming(context, eduSnap).firstOrNull()
                 }
                 AcrylicCard(
@@ -361,6 +367,16 @@ fun HomeScreen(onGoto: (String) -> Unit) {
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                             )
+                            // 备注：只占一行、比正文更淡，卡片不能被它撑高
+                            if (nextExam.note.isNotBlank()) {
+                                Text(
+                                    nextExam.note,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                         if (eduSnap != null && eduSnap.grades.isNotEmpty()) {
                             val gpaText = com.campusglass.edu.EduFormat.gpa(eduSnap.weightedGpa)
@@ -445,15 +461,67 @@ fun HomeScreen(onGoto: (String) -> Unit) {
                         HorizontalDivider()
 
                         // 📅 本学期校历（与课表「校历提示栏」同源：HolidayData.events）
+                        //
+                        // v6.9：原来 15 条全铺在首页，既长又混着已经过去的条目。
+                        // 改成默认折叠：只显示「正在进行」+ 最近 3 条未开始的；
+                        // 点标题行右侧「展开 15 条」看全表，已过条目降透明度并标「已结束」。
                         var showCalendar by remember { mutableStateOf(false) }
-                        Text("📅 本学期校历（2026-2027学年第一学期）",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold)
-                        com.campusglass.schedule.HolidayData.events.forEach { e ->
+                        var calendarExpanded by remember { mutableStateOf(false) }
+                        // 只在进入首页时取一次「今天」：跨零点不刷新可以接受，重新进页会重算。
+                        val calendarToday = remember { LocalDate.now() }
+                        val m = motionSpec()
+                        val allEvents = com.campusglass.schedule.HolidayData.events
+                        val collapsedEvents =
+                            com.campusglass.schedule.HolidayData.collapsedEvents(calendarToday)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(
-                                "${e.kind.emoji} ${e.title()}" + if (e.note.isNotBlank()) "（${e.note}）" else "",
-                                style = MaterialTheme.typography.bodySmall,
+                                "📅 本学期校历（2026-2027学年第一学期）",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f),
                             )
+                            Text(
+                                if (calendarExpanded) "收起 ▴" else "展开全部 ▾",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { calendarExpanded = !calendarExpanded }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                            )
+                        }
+                        if (!calendarExpanded) {
+                            if (collapsedEvents.isEmpty()) {
+                                Text(
+                                    "本学期校历事件已全部结束，点右上角可展开看全表",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                )
+                            } else {
+                                collapsedEvents.forEach { e ->
+                                    CalendarEventLine(e, calendarToday, dimmed = false)
+                                }
+                            }
+                        }
+                        AnimatedVisibility(
+                            visible = calendarExpanded,
+                            enter = m.revealEnter,
+                            exit = m.revealExit,
+                        ) {
+                            Column {
+                                allEvents.forEach { e ->
+                                    CalendarEventLine(
+                                        e,
+                                        calendarToday,
+                                        dimmed = e.end.isBefore(calendarToday),
+                                    )
+                                }
+                            }
                         }
                         Text("「时间安排若有调整另行通知」",
                             style = MaterialTheme.typography.labelSmall,
@@ -645,6 +713,46 @@ fun HomeScreen(onGoto: (String) -> Unit) {
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * 校历一行（v6.9）。
+ *
+ * @param dimmed 已结束的条目在展开态下降低透明度并标「已结束」；折叠态不会传 true。
+ */
+@Composable
+private fun CalendarEventLine(
+    e: com.campusglass.schedule.HolidayData.CalendarEvent,
+    today: LocalDate,
+    dimmed: Boolean,
+) {
+    val ongoing = e.contains(today)
+    val tag = when {
+        ongoing -> "进行中"
+        e.end.isBefore(today) -> "已结束"
+        else -> ""
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "${e.kind.emoji} ${e.title()}" + if (e.note.isNotBlank()) "（${e.note}）" else "",
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = if (ongoing) FontWeight.Bold else FontWeight.Normal,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (dimmed) 0.45f else 1f),
+            modifier = Modifier.weight(1f),
+        )
+        if (tag.isNotEmpty()) {
+            Spacer(Modifier.width(6.dp))
+            Text(
+                tag,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (ongoing) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+            )
         }
     }
 }

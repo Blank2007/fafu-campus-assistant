@@ -241,11 +241,59 @@ internal fun browserDownloadUrl(c: UpdateCheck): String {
  * 注意判据是「最终打开的是 Gitee 的资产直链」而不是「这次更新来自 Gitee 渠道」：
  * 直链缺失退回发布页时不需要这句提醒（发布页里点资产也是同样的 MIME，老早就这样）。
  */
-internal fun browserDownloadHint(c: UpdateCheck): String? {
-    val url = browserDownloadUrl(c)
+internal fun browserDownloadHint(c: UpdateCheck): String? = giteeZipHint(browserDownloadUrl(c))
+
+/** 同上，但判据是「即将打开的那个地址」—— v6.7.5 起浏览器下载要用户自己选地址 */
+internal fun browserDownloadHintFor(url: String): String? = giteeZipHint(url)
+
+private fun giteeZipHint(url: String): String? {
     if (!url.contains("gitee.com/") || !url.contains("/releases/download/")) return null
     // 提示语要短：Android 的 Toast 只给两行，写长了尾巴会被截掉（实测 MuMu 上就是「把后缀…」）
     return "Gitee 的包会被浏览器存成 .apk.zip，下载完把后缀改回 .apk 就能装。"
+}
+
+/**
+ * v6.7.5：浏览器下载的可选地址（用户要求自己挑，不再替他决定）。
+ *
+ * 起因：v6.8 起「浏览器下载」直接把当前渠道的资产直链甩给浏览器。用户原话：
+ * 「去浏览器下载时让用户自己选择下载地址，在 GitHub 地址后写上备用地址」。现实理由也成立 ——
+ * Gitee 偶尔抽风、GitHub 在国内时通时不通，只给一个地址等于把失败转嫁给用户。
+ *
+ * 顺序固定「Gitee 主通道 → GitHub 备用地址」，与 [CHANNELS] 一致。
+ * 有版本号时给资产直链（点开即下）；两个平台的资产名是发布脚本固定拼的
+ * （FAFU-Campus-Assistant-v<tag>.apk），所以任取一边的文件名拼另一边也成立。
+ * 没有版本号（检查失败/限流）时退回各自仓库的 /releases/latest 发布页。
+ */
+internal data class DownloadChoice(val label: String, val url: String)
+
+internal fun browserDownloadChoices(c: UpdateCheck): List<DownloadChoice> {
+    val tag = c.newTag?.trim()
+        ?.removePrefix("v")?.removePrefix("V")
+        ?.replace(Regex("[^A-Za-z0-9._-]"), "")
+        ?.take(32)
+        ?.takeIf { raw -> raw.any { it.isLetterOrDigit() } }
+    val file = c.fileName?.trim()?.takeIf { it.endsWith(".apk") && it.length < 120 }
+        ?: tag?.let { "FAFU-Campus-Assistant-v" + it + ".apk" }
+    fun choice(ch: ReleaseChannel, label: String): DownloadChoice =
+        DownloadChoice(
+            label,
+            if (tag != null && file != null) {
+                ch.webRepo + "/releases/download/v" + tag + "/" + file
+            } else {
+                releasePageUrl(tag, ch.webRepo)
+            },
+        )
+    return listOf(
+        choice(CHANNEL_GITEE, "Gitee（主通道）"),
+        choice(CHANNEL_GITHUB, "GitHub（备用地址）"),
+    )
+}
+
+/** v6.7.5：更新来自哪个渠道，写给用户看的那句话（null = 没查到，不显示） */
+internal fun updateSourceLabel(channel: String?): String? = when (channel) {
+    "Gitee" -> "Gitee 主通道"
+    "GitHub" -> "GitHub 备用通道"
+    else -> null
 }
 
 /** 带 User-Agent 与一次重试的 GET（两个平台的 API 都强制要 UA；国内网络抖动时重试一次很值） */

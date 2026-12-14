@@ -1,5 +1,6 @@
 package com.campusglass.ui.edu
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import com.campusglass.ui.motion.LocalTabActive
 import com.campusglass.ui.motion.bottomBarPadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -24,13 +26,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -39,6 +44,7 @@ import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Tune
@@ -84,6 +90,7 @@ import com.campusglass.edu.CustomExamStore
 import com.campusglass.edu.EduModule
 import com.campusglass.edu.EduModulePrefs
 import com.campusglass.edu.ExamFeed
+import com.campusglass.edu.ExamNoteStore
 import com.campusglass.edu.EduFormat
 import com.campusglass.edu.EduSnapshot
 import com.campusglass.edu.EduStore
@@ -201,6 +208,24 @@ fun EduScreen(onBack: (() -> Unit)? = null) {
             },
         )
         return
+    }
+
+    // ---- 返回键：全页只挂这一条统一处理 ----
+    // 修的问题：从「更多」点开某个模块后（seg == SEG_MORE 且 moreModule != NO_MODULE），
+    // 本页没有任何 BackHandler，返回键落到 Activity 默认行为 finish()，整个 App 直接退了。
+    //
+    // 为什么只允许一条：Compose 的 BackHandler 是「后注册先响应」——同一个宿主上有多条
+    // enabled 的处理器时，只有最后注册的那条能收到键，谁生效取决于组合顺序，非常脆；
+    // 所以这里挂唯一一条，靠 enabled 决定该不该拦：要拦的状态正好就是那个 bug 状态，
+    // 其余情况（停在某个勾选段上、停在「更多」的模块列表上）enabled=false，把键交还系统，
+    // 保持「返回键退出 App / 回上一个 Tab」的原语义。
+    // 二级页（onBack != null）和模块设置页各自有自己的处理器，它们走各自的分支，互不冲突；
+    // 考试详情/编辑这类弹层是独立窗口，返回键由 alert 自己的 onDismissRequest 消化，不归这里管。
+    BackHandler(
+        enabled = LocalTabActive.current &&
+            seg == EduNav.SEG_MORE && moreModule != EduNav.NO_MODULE,
+    ) {
+        moreModule = EduNav.NO_MODULE
     }
 
     val snap = snapshot
@@ -455,15 +480,27 @@ private fun ExamList(snapshot: EduSnapshot?) {
     val context = LocalContext.current
     // 自建考试（四六级、计算机等级这类教务不显示的）跟教务考试合在一起显示
     val customVer = CustomExamStore.version.intValue
+    // 备注存在另一张本机表里，改完同样要靠版本号让 ExamFeed 重新回填
+    val noteVer = ExamNoteStore.version.intValue
     val customList = remember(customVer) { CustomExamStore.load(context) }
     var editing by remember { mutableStateOf<CustomExam?>(null) }
     var creating by remember { mutableStateOf(false) }
+    // 点开哪一条看详情：教务的考试也能点（能看全部信息、能写备注，只是改不了名称和时间）
+    var detail by remember { mutableStateOf<Exam?>(null) }
 
-    val upcoming = ExamFeed.upcoming(context, snapshot)
-    val past = ExamFeed.past(context, snapshot)
+    // 备注单独存，ExamFeed 会把它们回填进 Exam；这里把版本号和快照都当 key，
+    // 免得每次重组都去读两遍 SharedPreferences。
+    val upcoming = remember(noteVer, customVer, snapshot) { ExamFeed.upcoming(context, snapshot) }
+    val past = remember(noteVer, customVer, snapshot) { ExamFeed.past(context, snapshot) }
     // v6.3：补考安排与等级考试没有独立分段，跟期末考试一起放进「考试」段，
     // 且只在有数据时才出现小节（大多数时候这两块是空的，固定占两节只会让人以为坏了）
-    val retakes = snapshot?.retakes ?: emptyList()
+    // 补考卡片也能点开详情，所以备注同样回填（它们不经过 ExamFeed 的合并）
+    val retakes = remember(noteVer, snapshot) {
+        val notes = ExamNoteStore.load(context)
+        (snapshot?.retakes ?: emptyList()).map { e ->
+            notes[ExamNoteStore.keyOf(e)]?.let { e.copy(note = it) } ?: e
+        }
+    }
     val levels = snapshot?.levels ?: emptyList()
 
     // 教务来的考试没有编辑入口；自建的按 id 找回原记录再弹编辑框
@@ -475,6 +512,15 @@ private fun ExamList(snapshot: EduSnapshot?) {
             val action: () -> Unit = { editing = customList.firstOrNull { it.id == id } }
             action
         }
+    }
+    // 详情里只有自建考试有「编辑/删除」，所以还要能找回原始的 CustomExam
+    val customOf: (Exam) -> CustomExam? = { e ->
+        val id = if (e.isCustom) {
+            e.courseNo.removePrefix(CustomExam.COURSE_NO_PREFIX).toLongOrNull()
+        } else {
+            null
+        }
+        if (id == null) null else customList.firstOrNull { it.id == id }
     }
 
     if (upcoming.isEmpty() && past.isEmpty() && retakes.isEmpty() && levels.isEmpty()) {
@@ -501,19 +547,19 @@ private fun ExamList(snapshot: EduSnapshot?) {
         if (retakes.isNotEmpty()) {
             item { SectionTitle("补考安排") }
             items(retakes, key = { "r-" + it.courseNo + it.timeText + it.course }) { e ->
-                ExamCard(e, highlight = true)
+                ExamCard(e, highlight = true, onOpen = { detail = it })
             }
         }
         if (upcoming.isNotEmpty()) {
             item { SectionTitle("即将到来") }
             items(upcoming, key = { "u-" + it.courseNo + it.timeText + it.course }) { e ->
-                ExamCard(e, highlight = true, onEdit = editOf(e))
+                ExamCard(e, highlight = true, onEdit = editOf(e), onOpen = { detail = it })
             }
         }
         if (past.isNotEmpty()) {
             item { SectionTitle("已结束") }
             items(past, key = { "p-" + it.courseNo + it.timeText + it.course }) { e ->
-                ExamCard(e, highlight = false, onEdit = editOf(e))
+                ExamCard(e, highlight = false, onEdit = editOf(e), onOpen = { detail = it })
             }
         }
         if (levels.isNotEmpty()) {
@@ -533,6 +579,36 @@ private fun ExamList(snapshot: EduSnapshot?) {
             onDelete = {
                 CustomExamStore.remove(context, cur.id)
                 editing = null
+            },
+        )
+    }
+    detail?.let { cur ->
+        val custom = customOf(cur)
+        ExamDetailDialog(
+            exam = cur,
+            custom = custom,
+            onDismiss = { detail = null },
+            // 自建考试的备注跟条目一起存（CustomExam.note），教务的考试单独存 ExamNoteStore
+            onSaveNote = { text ->
+                if (custom != null) {
+                    CustomExamStore.upsert(context, custom.copy(note = text.trim()))
+                } else {
+                    ExamNoteStore.set(context, cur, text)
+                }
+            },
+            onEdit = custom?.let { c ->
+                val action: () -> Unit = {
+                    detail = null
+                    editing = c
+                }
+                action
+            },
+            onDelete = custom?.let { c ->
+                val action: () -> Unit = {
+                    CustomExamStore.remove(context, c.id)
+                    detail = null
+                }
+                action
             },
         )
     }
@@ -759,9 +835,21 @@ private fun LevelRow(l: LevelExam) {
 }
 
 @Composable
-private fun ExamCard(e: Exam, highlight: Boolean, onEdit: (() -> Unit)? = null) {
+private fun ExamCard(
+    e: Exam,
+    highlight: Boolean,
+    onEdit: (() -> Unit)? = null,
+    onOpen: ((Exam) -> Unit)? = null,
+) {
     AcrylicCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                // 整张卡可点：教务的考试点开看全部信息 + 写备注，自建的还会多出编辑/删除
+                .then(if (onOpen != null) Modifier.clickable { onOpen(e) } else Modifier)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     e.course,
@@ -810,6 +898,143 @@ private fun ExamCard(e: Exam, highlight: Boolean, onEdit: (() -> Unit)? = null) 
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            // 备注行：只在有备注时出现，最多两行省略 —— 卡片高度不能被备注撑得忽高忽低
+            if (e.note.isNotBlank()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 2.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.Info,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 2.dp).size(14.dp),
+                    )
+                    Text(
+                        e.note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 考试详情弹层：教务的考试表缺的三件事都在这里补 —— 完整信息、本机备注、自建的编辑/删除。
+ *
+ * 备注用 OutlinedTextField + 单独的「保存」按钮，不做边打边存：备注是自由文本，
+ * 每敲一个字就写盘会让列表跟着重组闪动，也会把半截输入留在本机。
+ * 教务考试的备注写 [ExamNoteStore]；自建的写回 [CustomExamStore]（跟条目存一起）。
+ */
+@Composable
+private fun ExamDetailDialog(
+    exam: Exam,
+    custom: CustomExam?,
+    onDismiss: () -> Unit,
+    onSaveNote: (String) -> Unit,
+    onEdit: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
+) {
+    var note by rememberSaveable(exam.course, exam.date, exam.startTime) {
+        mutableStateOf(exam.note)
+    }
+    val days = EduFormat.daysLeft(exam.sortKey)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    exam.course,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                if (custom != null) {
+                    Text(
+                        "自建",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        },
+        text = {
+            // 列多了要能滚：小屏上信息行 + 备注框很容易把弹层撑出屏幕
+            Column(
+                Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                DetailLine("时间", EduFormat.examWhen(exam))
+                DetailLine("距离", days)
+                DetailLine("地点", exam.place)
+                DetailLine("座位", exam.seat)
+                DetailLine("形式", exam.form)
+                DetailLine("校区", exam.campus)
+                Spacer(Modifier.height(2.dp))
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text("备注（只存在本机）") },
+                    placeholder = { Text("例如 带准考证和身份证") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    if (custom != null) "备注跟着这条自建考试一起存，教务里看不到。"
+                    else "考试名称和时间来自教务，改不了；备注只存在本机。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSaveNote(note)
+                onDismiss()
+            }) { Text("保存") }
+        },
+        dismissButton = {
+            Row {
+                if (onEdit != null) {
+                    TextButton(onClick = onEdit) { Text("编辑") }
+                }
+                if (onDelete != null) {
+                    TextButton(onClick = onDelete) {
+                        Text("删除", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                TextButton(onClick = onDismiss) { Text("关闭") }
+            }
+        },
+    )
+}
+
+/** 详情里的一行「标签 值」；值为空整行不显示（教务不少列本来就是空的） */
+@Composable
+private fun DetailLine(label: String, value: String) {
+    if (value.isNotBlank()) {
+        Row(Modifier.fillMaxWidth()) {
+            Text(
+                label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(44.dp),
+            )
+            Text(
+                value,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }

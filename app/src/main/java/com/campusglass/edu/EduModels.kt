@@ -26,6 +26,14 @@ data class Exam(
     val seat: String,
     val campus: String,
     val courseNo: String,
+    /**
+     * 本机备注：教务接口不提供这一列，只有自己知道「带学生证」「考场改到 B302」这类事，
+     * 所以备注只存在本机、不参与同步覆盖。
+     *
+     * 来源分两种：[CustomExam.note]（自建考试，跟考试条目一起存）和
+     * [ExamNoteStore]（教务考试，按 course|date|startTime 单独存一份）。
+     */
+    val note: String = "",
 ) {
     /** 用 [date]+[startTime] 拼出的排序键，解析失败排最后 */
     val sortKey: Long get() = runCatching {

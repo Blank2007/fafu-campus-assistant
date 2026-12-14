@@ -122,4 +122,22 @@ object HolidayData {
 
     /** 数据覆盖的最后一天（用于过期提醒） */
     val dataEnd: LocalDate = events.maxOfOrNull { it.end } ?: LocalDate.now()
+
+    // ======================= 首页校历卡（v6.9 折叠视图） =======================
+
+    /**
+     * 首页校历卡**折叠态**该显示的事件：正在进行的事件（今天落在 start..end 内）
+     * + 还没结束、尚未开始的最近 [limit] 条。
+     *
+     * 返回空表示本学期校历事件已经全部结束（首页会显示兜底文案）。
+     * 排序保持全表顺序，正在进行的那条自然排在最前。
+     */
+    fun collapsedEvents(today: LocalDate, limit: Int = 3): List<CalendarEvent> {
+        val ongoing = events.filter { it.contains(today) }
+        val upcoming = events
+            .filter { it.start.isAfter(today) }
+            .sortedBy { it.start }
+            .take(limit.coerceAtLeast(0))
+        return ongoing + upcoming
+    }
 }

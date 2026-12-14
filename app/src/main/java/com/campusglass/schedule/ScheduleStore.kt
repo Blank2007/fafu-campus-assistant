@@ -294,30 +294,19 @@ object ScheduleStore {
     }
 
     /**
-     * 教务同步直接写课表（v5.9.4）：整表替换 + 替换前自动备份 + 全字段去重。
+     * 教务同步直接写课表（v5.9.4）：整表替换 + 全字段去重。
      *
      * 原来这套逻辑长在课表页的「从教务系统导入课表」按钮里，入口一删就得搬到数据层，
      * 这样同步页和任何未来的调用方拿到的是同一套规则（备份格式与「从备份恢复」一致）。
+     *
+     * v6.9：替换前不再自动备份 —— 那个备份用户看不见也管不着，恢复时根本不知道回到了
+     * 哪一次同步之前。备份改成用户主动点（[backupNow]），入口在同步页右上角。
      *
      * @return 写入的时段数；数据损坏保护生效或写失败返回 -1
      */
     fun importFromEdu(c: Context, imported: List<Course>): Int {
         val distinct = dedupeCourses(imported)
         if (distinct.isEmpty()) return -1
-        // 备份当前课表（结构与课表页「从备份恢复」解析的 JSON 完全一致）
-        val current = loadCourses(c)
-        if (current.isNotEmpty()) {
-            val a = JSONArray()
-            current.forEach { co ->
-                a.put(
-                    JSONObject()
-                        .put("name", co.name).put("teacher", co.teacher).put("location", co.location)
-                        .put("weekday", co.weekday).put("start", co.startPeriod).put("end", co.endPeriod)
-                        .put("weeks", compactWeeks(co.weeks))
-                )
-            }
-            prefs(c).edit().putString("courses_backup", a.toString()).apply()
-        }
         if (!saveCourses(c, distinct)) return -1
         return distinct.size
     }
@@ -334,16 +323,45 @@ object ScheduleStore {
 
     // ---- V4-1：备份可恢复（不再只写不读） ----
 
-    /** 备份信息（来源, 条数）；无备份返回 null */
-    fun backupInfo(c: Context): Pair<String, Int>? {
+    /**
+     * v6.9：手动备份课表（用户在同步页点「备份当前课表」才写）。
+     *
+     * 备份 JSON 与「从备份恢复」解析的格式完全一致；时间一并记下来，
+     * 恢复面板才知道自己恢复的是哪一份。备份只在本机，不上传。
+     *
+     * @return 备份的时段数；课表为空或处于损坏保护期返回 -1
+     */
+    fun backupNow(c: Context): Int {
+        val current = loadCourses(c)
+        if (current.isEmpty()) return -1
+        val a = JSONArray()
+        current.forEach { co ->
+            a.put(
+                JSONObject()
+                    .put("name", co.name).put("teacher", co.teacher).put("location", co.location)
+                    .put("weekday", co.weekday).put("start", co.startPeriod).put("end", co.endPeriod)
+                    .put("weeks", compactWeeks(co.weeks))
+            )
+        }
+        prefs(c).edit()
+            .putString("courses_backup", a.toString())
+            .putLong("courses_backup_at", System.currentTimeMillis())
+            .apply()
+        return current.size
+    }
+
+    /** 备份信息：来源、条数、备份时间（v6.9 之前的旧备份没有时间，给 0） */
+    data class BackupInfo(val source: String, val count: Int, val at: Long)
+
+    /** 备份信息；无备份返回 null */
+    fun backupInfo(c: Context): BackupInfo? {
         val p = prefs(c)
-        val raw = p.getString("courses_backup", null)
-            ?: p.getString("courses_corrupt_backup", null)
-            ?: return null
+        val manual = p.getString("courses_backup", null)
+        val raw = manual ?: p.getString("courses_corrupt_backup", null) ?: return null
         val n = runCatching { JSONArray(raw).length() }.getOrDefault(0)
-        // v5.9.4：分享码导入已撤，「courses_backup」现在只在教务同步替换课表前写入
-        val source = if (p.contains("courses_backup")) "同步前备份" else "数据损坏备份"
-        return source to n
+        // v6.9：「courses_backup」只由 backupNow() 写（用户手动备份）
+        val source = if (manual != null) "手动备份" else "数据损坏备份"
+        return BackupInfo(source, n, p.getLong("courses_backup_at", 0L))
     }
 
     /** 从备份恢复课表（覆盖当前；当前课表同时再备份一份，双保险）。返回恢复条数，失败 -1 */

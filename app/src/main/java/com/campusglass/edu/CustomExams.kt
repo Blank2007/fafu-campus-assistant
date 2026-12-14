@@ -40,6 +40,7 @@ data class CustomExam(
         seat = "",
         campus = "",
         courseNo = COURSE_NO_PREFIX + id,
+        note = note,
     )
 
     companion object {
@@ -137,7 +138,15 @@ object ExamFeed {
         val custom = CustomExamStore.load(context).map { it.toExam() }.filter {
             (it.course.trim() + "|" + it.date + "|" + it.startTime) !in syncedKeys
         }
-        return synced + custom
+        // 教务的考试表没有备注列：备注单独存在 [ExamNoteStore]（键 = 上面那个去重键），
+        // 在这里统一回填一次，列表/详情/首页就不用各自再查一遍。自建考试的备注自带来。
+        if (synced.isEmpty()) return custom
+        val notes = ExamNoteStore.load(context)
+        if (notes.isEmpty()) return synced + custom
+        val syncedWithNote = synced.map { e ->
+            notes[ExamNoteStore.keyOf(e)]?.let { e.copy(note = it) } ?: e
+        }
+        return syncedWithNote + custom
     }
 
     /** 还没到的考试，按时间升序 */

@@ -62,6 +62,12 @@ class CustomExamTest {
     }
 
     @Test
+    fun toExam_keepsNote() {
+        // 备注要显示到考试卡片上；toExam 漏掉它的话，自建考试的备注在列表里会凭空消失
+        assertEquals("带准考证", exam("2026-12-19", "09:00", "11:20").toExam().note)
+    }
+
+    @Test
     fun customExam_courseNoStartsWithPrefix() {
         val e = exam("2026-12-19", "09:00", "11:20").toExam()
         assertTrue(e.courseNo.startsWith(CustomExam.COURSE_NO_PREFIX))

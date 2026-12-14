@@ -1,6 +1,7 @@
 package com.campusglass.edu
 
 import android.graphics.BitmapFactory
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -25,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -87,6 +89,9 @@ fun EduSyncScreen(
     // v5.9.5：页面常驻，切到别的 Tab 后不能再抢返回键
     BackHandler(enabled = com.campusglass.ui.motion.LocalTabActive.current, onBack = onBack)
 
+    // v6.9：课表备份入口搬到这类（课表页那条「从备份恢复」条幅撤了，用户要求放进同步界面）
+    var showBackup by remember { mutableStateOf(false) }
+
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(
             Modifier
@@ -106,15 +111,17 @@ fun EduSyncScreen(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
+                TextButton(onClick = { showBackup = true }) { Text("备份") }
             }
             HorizontalDivider()
-            SyncBody(onSynced)
+            SyncBody(onSynced, onOpenBackup = { showBackup = true })
         }
     }
+    if (showBackup) ScheduleBackupDialog(onDismiss = { showBackup = false })
 }
 
 @Composable
-private fun SyncBody(onSynced: (EduSnapshot) -> Unit) {
+private fun SyncBody(onSynced: (EduSnapshot) -> Unit, onOpenBackup: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val saved = remember { ZfCredentials.load(context) }
@@ -139,6 +146,8 @@ private fun SyncBody(onSynced: (EduSnapshot) -> Unit) {
     var doneScheduleNote by remember { mutableStateOf<String?>(null) }
     // 教务「先完成教学评价」拦截：整轮都抓不到成绩/培养计划等页时，结果页顶部要说清原因
     var doneEval by remember { mutableStateOf(false) }
+    // v6.9：本机课表非空且从没手动备份过时，点「同步」先问一句（不自动备份）
+    var showOverwriteWarn by remember { mutableStateOf(false) }
 
     var session by remember { mutableStateOf(ZfsoftClient.Session(ZfsoftClient.SITES[siteIdx])) }
 
@@ -191,7 +200,7 @@ private fun SyncBody(onSynced: (EduSnapshot) -> Unit) {
                 val outcome = withContext(Dispatchers.IO) { EduSync.sync(session, studentId, name) }
                 val snapshot = outcome.result.snapshot
 
-                // 课表：解析出课程就整表替换（importFromEdu 会先把旧课表备份一份）
+                // 课表：解析出课程就整表替换（v6.9 起不再自动备份，回滚靠用户手动备份的那份）
                 val imported = if (outcome.courses.isNotEmpty()) {
                     withContext(Dispatchers.IO) { ScheduleStore.importFromEdu(context, outcome.courses) }
                 } else {
@@ -344,11 +353,52 @@ private fun SyncBody(onSynced: (EduSnapshot) -> Unit) {
             }
         }
 
+        // v6.9：同步 = 整表覆盖课表，而备份改成手动了 —— 点之前先把话说清楚
+        Text(
+            "同步会用教务课表整表替换本机课表。想留住现在这份（尤其是手动加过的课），先点右上角「备份」。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { submit() }, enabled = !busy, modifier = Modifier.weight(1f)) {
+            Button(
+                onClick = {
+                    val current = ScheduleStore.loadCourses(context)
+                    if (current.isNotEmpty() && ScheduleStore.backupInfo(context) == null) {
+                        showOverwriteWarn = true
+                    } else {
+                        submit()
+                    }
+                },
+                enabled = !busy,
+                modifier = Modifier.weight(1f),
+            ) {
                 Text("同步")
             }
             OutlinedButton(onClick = { refreshCaptcha() }, enabled = !busy) { Text("换验证码") }
+        }
+
+        if (showOverwriteWarn) {
+            val currentCount = ScheduleStore.loadCourses(context).size
+            AlertDialog(
+                onDismissRequest = { showOverwriteWarn = false },
+                title = { Text("先备份课表再同步？") },
+                text = {
+                    Text(
+                        "本机课表现在有 $currentCount 个时段，还从来没备份过。" +
+                            "同步会用教务课表把它整表换掉 —— 手动加的课、改过的教室都会没有。",
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = { showOverwriteWarn = false; submit() }) { Text("直接同步") }
+                },
+                dismissButton = {
+                    Row {
+                        TextButton(onClick = { showOverwriteWarn = false; onOpenBackup() }) { Text("先备份") }
+                        TextButton(onClick = { showOverwriteWarn = false }) { Text("取消") }
+                    }
+                },
+            )
         }
 
         if (busy) {
@@ -481,7 +531,7 @@ private fun SyncDone(
                 StatLine(
                     "课表",
                     when {
-                        courses > 0 -> "$courses 个时段（旧课表已备份）"
+                        courses > 0 -> "$courses 个时段（已替换本机课表）"
                         courses < 0 -> "没写进去，课表保持原样"
                         else -> "教务没给出，课表保持原样"
                     },
@@ -529,4 +579,93 @@ internal fun maskId(id: String): String {
     if (t.length <= 4) return "*".repeat(t.length)
     val stars = (t.length - 4).coerceAtMost(6)
     return t.take(2) + "*".repeat(stars) + t.takeLast(2)
+}
+
+/**
+ * v6.9：课表备份面板（从课表页搬到同步页；用户要求「恢复备份课表按钮放在同步界面内」）。
+ *
+ * 备份只在本机：用户点「备份当前课表」才写一份，记下时间；同步替换课表前不再自动备份，
+ * 所以「上一次备份」就是用户自己认可的那一版。
+ */
+@Composable
+private fun ScheduleBackupDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    // 备份/恢复后 ++ 这个版本号，让面板里的条数与时间立刻刷新
+    var rev by remember { mutableIntStateOf(ScheduleStore.rev.intValue) }
+    val courseCount = remember(rev) { ScheduleStore.loadCourses(context).size }
+    val info = remember(rev) { ScheduleStore.backupInfo(context) }
+    var confirmRestore by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("课表备份") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("当前课表：$courseCount 个时段")
+                Text(
+                    if (info == null) {
+                        "上次备份：从未备份"
+                    } else {
+                        "上次备份：${backupTimeText(info.at)} · ${info.source} · ${info.count} 个时段"
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "备份只存在本机。同步教务之前想留住现在的课表，先在这里备份一份。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val n = ScheduleStore.backupNow(context)
+                Toast.makeText(
+                    context,
+                    if (n < 0) "课表是空的，没什么可备份" else "已备份 $n 个时段",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                if (n > 0) rev++
+            }) { Text("备份当前课表") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(enabled = info != null, onClick = { confirmRestore = true }) { Text("从备份恢复") }
+                TextButton(onClick = onDismiss) { Text("关闭") }
+            }
+        },
+    )
+
+    if (confirmRestore) {
+        AlertDialog(
+            onDismissRequest = { confirmRestore = false },
+            title = { Text("从备份恢复课表？") },
+            text = {
+                Text("将用备份替换当前 $courseCount 个时段的课表。当前课表会再存一份备份，恢复错了还能回来。")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmRestore = false
+                    val n = ScheduleStore.restoreBackup(context)
+                    Toast.makeText(
+                        context,
+                        if (n < 0) "没有可用的备份" else "已恢复备份（$n 个时段）",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    if (n >= 0) rev++
+                }) { Text("确定恢复") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRestore = false }) { Text("取消") }
+            },
+        )
+    }
+}
+
+/** 备份时间文案；v6.9 之前写的旧备份没有时间戳，别显示成 1970 年 */
+private fun backupTimeText(at: Long): String {
+    if (at <= 0L) return "时间未知"
+    return java.time.Instant.ofEpochMilli(at)
+        .atZone(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm"))
 }

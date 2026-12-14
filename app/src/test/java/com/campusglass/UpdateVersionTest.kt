@@ -2,10 +2,14 @@ package com.campusglass
 
 import com.campusglass.update.CHANNEL_GITHUB
 import com.campusglass.update.CHANNEL_GITEE
+import com.campusglass.update.REPO_WEB
+import com.campusglass.update.UpdateCheck
 import com.campusglass.update.ChannelUnavailable
 import com.campusglass.update.RawAsset
 import com.campusglass.update.RawRelease
+import com.campusglass.update.browserDownloadChoices
 import com.campusglass.update.browserDownloadHint
+import com.campusglass.update.browserDownloadHintFor
 import com.campusglass.update.browserDownloadUrl
 import com.campusglass.update.chooseRelease
 import com.campusglass.update.directInstallBlocker
@@ -13,6 +17,7 @@ import com.campusglass.update.compareVersion
 import com.campusglass.update.decideUpdate
 import com.campusglass.update.plainNotes
 import com.campusglass.update.releasePageUrl
+import com.campusglass.update.updateSourceLabel
 import com.campusglass.update.verParts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -391,4 +396,63 @@ class UpdateVersionTest {
     // 备注：Gitee 真实 JSON（assets 里没有 digest 字段）没法在这里测 —— parseChannelBody 要走
     // org.json，而本地单测里的 org.json 是 Android 的桩实现（调用即抛 "not mocked"）。
     // 这段「Gitee 返回没有 digest」的实际行为靠上面那条 + 模拟器实测（v6.7.1 已验证直接安装可用）。
+
+    /**
+     * v6.7.5：浏览器下载地址由用户自己选 —— 两家都给，Gitee 在前（主通道），GitHub 明确标备用。
+     * 地址是资产直链（点开即下），不是发布页。
+     */
+    @Test
+    fun browserDownloadChoices_offersGiteeThenGithubBackup() {
+        val c = UpdateCheck(
+            message = "发现新版本 v6.7.5（当前 v6.7.4）",
+            newTag = "6.7.5",
+            downloadUrl = "https://gitee.com/o/r/releases/download/v6.7.5/x.apk",
+            fileName = "FAFU-Campus-Assistant-v6.7.5.apk",
+            sha256 = null,
+            sigUrl = "https://gitee.com/o/r/releases/download/v6.7.5/x.apk.sig",
+            channel = "Gitee",
+            webRepo = CHANNEL_GITEE.webRepo,
+        )
+        val choices = browserDownloadChoices(c)
+        assertEquals(2, choices.size)
+        assertEquals("Gitee（主通道）", choices[0].label)
+        assertEquals(
+            "https://gitee.com/Void_Blank2007/fafu-campus-assistant/releases/download/v6.7.5/" +
+                "FAFU-Campus-Assistant-v6.7.5.apk",
+            choices[0].url,
+        )
+        assertEquals("GitHub（备用地址）", choices[1].label)
+        assertEquals(
+            "https://github.com/Blank2007/fafu-campus-assistant/releases/download/v6.7.5/" +
+                "FAFU-Campus-Assistant-v6.7.5.apk",
+            choices[1].url,
+        )
+        // .apk.zip 提示只看「最终打开的地址」：Gitee 那条提醒，GitHub 那条不提醒
+        assertTrue(browserDownloadHintFor(choices[0].url)!!.contains(".apk.zip"))
+        assertEquals(null, browserDownloadHintFor(choices[1].url))
+    }
+
+    @Test
+    fun browserDownloadChoices_withoutTagFallsBackToReleasePages() {
+        val c = UpdateCheck("检查失败：网络不畅，可直接点「浏览器下载」查看", null)
+        val choices = browserDownloadChoices(c)
+        assertEquals(2, choices.size)
+        assertEquals(CHANNEL_GITEE.webRepo + "/releases/latest", choices[0].url)
+        assertEquals(REPO_WEB + "/releases/latest", choices[1].url)
+
+        // tag 被塞了路径/查询串也不能带进地址（防注入）
+        val evil = c.copy(newTag = "../6.7.5?x=1")
+        val urls = browserDownloadChoices(evil).map { it.url }
+        assertTrue("got:$urls", urls.none { it.contains("?") || it.contains("/../") })
+    }
+
+    /** v6.7.5：弹窗里写明的下载来源 */
+    @Test
+    fun updateSourceLabel_namesTheChannel() {
+        assertEquals("Gitee 主通道", updateSourceLabel("Gitee"))
+        assertEquals("GitHub 备用通道", updateSourceLabel("GitHub"))
+        assertEquals(null, updateSourceLabel(null))
+        assertEquals(null, updateSourceLabel("Somewhere"))
+    }
 }
+
